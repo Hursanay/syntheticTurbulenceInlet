@@ -1,0 +1,86 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      blockMeshDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+scale   1;
+
+nx      4;
+ny      40;
+nz      40;
+
+xMin    0.0;
+xMax    0.005;
+yMin    -0.05;
+yMax    0.05;
+zMin    -0.05;
+zMax    0.05;
+
+vertices
+(
+    ($xMin   $yMin   $zMin)   // 0
+    ($xMax   $yMin   $zMin)   // 1
+    ($xMax   $yMax   $zMin)   // 2
+    ($xMin   $yMax   $zMin)   // 3
+    ($xMin   $yMin   $zMax)   // 4
+    ($xMax   $yMin   $zMax)   // 5
+    ($xMax   $yMax   $zMax)   // 6
+    ($xMin   $yMax   $zMax)   // 7
+);
+
+blocks
+(
+    hex (0 1 2 3 4 5 6 7) ($nx $ny $nz) simpleGrading (1 1 1)
+);
+
+boundary
+(
+    inlet
+    {
+        type patch;
+        faces ((0 4 7 3));
+    }
+    outlet
+    {
+        type patch;
+        faces ((1 2 6 5));
+    }
+    yCyc_half0
+    {
+        type            cyclic;
+        neighbourPatch  yCyc_half1;
+        faces           ((0 1 5 4));
+    }
+    yCyc_half1
+    {
+        type            cyclic;
+        neighbourPatch  yCyc_half0;
+        faces           ((3 7 6 2));
+    }
+    zCyc_half0
+    {
+        type            cyclic;
+        neighbourPatch  zCyc_half1;
+        faces           ((0 3 2 1));
+    }
+    zCyc_half1
+    {
+        type            cyclic;
+        neighbourPatch  zCyc_half0;
+        faces           ((4 5 6 7));
+    }
+);
+
+
+// ************************************************************************* //

@@ -1,12 +1,9 @@
 /*---------------------------------------------------------------------------*\
   =========                 |
   \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
-   \\    /   O peration     |
-    \\  /    A nd           | www.openfoam.com
+   \\    /   O peration     | www.openfoam.com
+    \\  /    A nd           |
      \\/     M anipulation  |
--------------------------------------------------------------------------------
-    Copyright (C) 2015 OpenFOAM Foundation
-    Copyright (C) 2016-2021 OpenCFD Ltd.
 -------------------------------------------------------------------------------
 License
     This file is part of OpenFOAM.
@@ -28,10 +25,6 @@ License
 
 #include "mathematicalConstants.H"
 
-using namespace Foam::constant;
-
-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-
 
 inline const Foam::point& Foam::eddy::position0() const noexcept
 {
@@ -45,27 +38,9 @@ inline Foam::scalar Foam::eddy::x() const noexcept
 }
 
 
-inline const Foam::vector& Foam::eddy::sigma() const noexcept
+inline Foam::scalar Foam::eddy::Uconv() const noexcept
 {
-    return sigma_;
-}
-
-
-inline const Foam::vector& Foam::eddy::alpha() const noexcept
-{
-    return alpha_;
-}
-
-
-inline const Foam::tensor& Foam::eddy::Rpg() const noexcept
-{
-    return Rpg_;
-}
-
-
-inline Foam::scalar Foam::eddy::c1() const noexcept
-{
-    return c1_;
+    return Uconv_;
 }
 
 
@@ -77,13 +52,14 @@ inline Foam::point Foam::eddy::position(const vector& n) const
 
 inline Foam::scalar Foam::eddy::volume() const
 {
-    return mathematical::pi*4.0/3.0*cmptProduct(sigma_);
+    return Foam::constant::mathematical::pi*4.0/3.0*cmptProduct(sigma_);
 }
 
 
-void Foam::eddy::move(const scalar dx)
+inline void Foam::eddy::move(Foam::scalar dx)
 {
     x_ += dx;
 }
+
 
 // ************************************************************************* //

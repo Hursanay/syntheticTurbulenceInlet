@@ -1,0 +1,35 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       volScalarField;
+    object      nut;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+dimensions      [0 2 -1 0 0 0 0];
+
+internalField   uniform 0;
+
+boundaryField
+{
+    inlet           { type calculated; value $internalField; }
+    outlet          { type zeroGradient; }
+    yCyc_half0      { type cyclic; }
+    yCyc_half1      { type cyclic; }
+    zCyc_half0      { type cyclic; }
+    zCyc_half1      { type cyclic; }
+
+    "procBoundary.*"
+    {
+        type processor;
+        value $internalField;
+    }
+}

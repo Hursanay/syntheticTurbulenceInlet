@@ -1,0 +1,28 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+-------------------------------------------------------------------------------
+Description
+    Spanwise/streamwise-window-averaged y-profile at x = 5 h
+    (extruded from bottom-wall face zone fz_x5).
+
+\*---------------------------------------------------------------------------*/
+
+type            layerAverage;
+libs            ("libfieldFunctionObjects.so");
+
+writeControl    runTime;
+writeInterval   1;
+setFormat       raw;
+
+zones           (fz_x5);
+axis            y;
+symmetric       false;
+
+fields          (UMean UPrime2Mean);
+
+startTime       30;
+
+// ************************************************************************* //
