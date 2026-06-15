@@ -1,0 +1,99 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      blockMeshDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+convertToMeters 1;
+
+// Geometry, dimensionless (h = 1, u_tau = 1), targeting MKM DNS Re_tau = 395
+L  35;      // streamwise length
+H  1;       // channel half-height h
+H2 2;       // full channel height 2h
+W  3.14;    // spanwise width = pi h
+
+// Wall-resolved mesh, Poletto-matched wall units for Re_tau = 395.
+//   Nx=280, Nz=80, Ny=24 per half -> 2 x (280 x 24 x 80) = 1,075,200 cells.
+//   dx ~ 0.125 -> dx+ ~ 49.4,  dz ~ 0.0393 -> dz+ ~ 15.5.
+//   Grading 25 (last/first cell over the 24 wall-normal cells) -> first cell
+//   centre y+ ~ 1.07 (matches the OpenFOAM/Poletto Re_tau=395 reference).
+
+vertices
+(
+    ( 0   0   0)   //  0
+    ($L   0   0)   //  1
+    ($L  $H   0)   //  2
+    ($L $H2   0)   //  3
+    ( 0 $H2   0)   //  4
+    ( 0  $H   0)   //  5
+
+    ( 0   0  $W)   //  6
+    ($L   0  $W)   //  7
+    ($L  $H  $W)   //  8
+    ($L $H2  $W)   //  9
+    ( 0 $H2  $W)   // 10
+    ( 0  $H  $W)   // 11
+);
+
+blocks
+(
+    hex ( 0  1  2  5  6  7  8 11) (280 24 80) simpleGrading (1 25   1)
+    hex ( 5  2  3  4 11  8  9 10) (280 24 80) simpleGrading (1 0.04 1)
+);
+
+edges
+(
+);
+
+boundary
+(
+    bottomWall
+    {
+        type            wall;
+        faces           ((0 6 7 1));
+    }
+    topWall
+    {
+        type            wall;
+        faces           ((4 3 9 10));
+    }
+
+    sides_half0
+    {
+        type            cyclic;
+        neighbourPatch  sides_half1;
+        faces           ((1 2 5 0)(2 3 4 5));
+    }
+    sides_half1
+    {
+        type            cyclic;
+        neighbourPatch  sides_half0;
+        faces           ((6 11 8 7)(11 10 9 8));
+    }
+
+    inlet
+    {
+        type            patch;
+        faces           ((0 5 11 6)(5 4 10 11));
+    }
+    outlet
+    {
+        type            patch;
+        faces           ((1 7 8 2)(2 8 9 3));
+    }
+);
+
+mergePatchPairs
+(
+);
+
+// ************************************************************************* //

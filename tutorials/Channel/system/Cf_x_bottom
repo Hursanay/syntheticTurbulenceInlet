@@ -1,0 +1,37 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+-------------------------------------------------------------------------------
+Description
+    Spanwise-averaged time-mean wall shear stress <tau_w>_t vs streamwise
+    distance x along the bottom wall.
+    patchCutLayerAverage bins the patch faces in planes perpendicular to
+    'direction' (here x) and area-averages within each bin -> averages over the
+    span (z) at each x.
+    figs/plot_cf.gp forms the skin-friction coefficient from the sampled vector:
+        Cf = 2*mag(<tau_w>_t)/Uref^2,  Uref = 17.71  (tau_w is kinematic).
+
+\*---------------------------------------------------------------------------*/
+
+patch           bottomWall;  // Patch on which to average values
+
+direction       (1 0 0);     // Average in planes perpendicular to x (spanwise avg)
+
+nPoints         400;         // Number of points along x
+
+interpolate     no;          // No linear interpolation between plot points
+
+axis            x;           // Independent variable of the graph
+
+fields          (wallShearStressMean);
+
+startTime       30;          // wallShearStressMean exists only after fieldAverage starts
+
+#includeEtc "caseDicts/functions/graphs/graphPatchCutLayerAverage.cfg"
+
+writeControl    runTime;
+writeInterval   1;
+
+// ************************************************************************* //

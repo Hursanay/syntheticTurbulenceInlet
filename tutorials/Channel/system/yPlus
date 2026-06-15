@@ -1,0 +1,24 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+     \\/     M anipulation  |
+-------------------------------------------------------------------------------
+Description
+    Writes the wall-normal distance in viscous units, y+ = y*uTau/nu, on the
+    walls. Uses the actual computed wall shear stress (uTau = sqrt(tau_w/rho))
+    rather than the calibrated uTau = 1, so values reflect the solved field.
+    For this wall-resolved LES the first cell centre should sit near y+ ~ 1.7.
+
+\*---------------------------------------------------------------------------*/
+
+type            yPlus;
+libs            ("libfieldFunctionObjects.so");
+
+patches         (bottomWall topWall);
+
+writeControl    runTime;
+writeInterval   1;
+
+// ************************************************************************* //

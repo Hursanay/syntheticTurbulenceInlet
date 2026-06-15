@@ -1,0 +1,76 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      topoSetDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// Builds 10 windowed bottom-wall face zones for DNS comparison:
+//   x/h = 1, 2, 3, 5, 7.5, 10, 15, 20, 25, 30
+//   (domain is L = 35 h; stations beyond x=30 dropped to keep each +/- 1 h
+//    window fully inside and clear of the outlet).
+// The layerAverage function objects (spanAv_x*) extrude cell layers up from
+// these wall windows to produce time + spanwise + x-window averaged y-profiles.
+// Each window is +/- 1 h (h = 1) about its station; the near-field windows
+// overlap, which is harmless for the spatial average.
+//
+// The face zones are created with setAndNormalToFaceZone using normal (0 1 0):
+// this orients the wall faces (flipMap) so layerAverage seeds its layer wave
+// INTO the domain (+y). A plain setToFaceZone leaves flipMap=false and the wave
+// propagates outward -> "No layers detected".
+
+actions
+(
+    // Each station = 3 actions: grab bottomWall -> window to x +/- h box ->
+    // orient into the domain.  name / box edited per station.
+
+    { name fz_x1;    type faceSet; action new;    source patchToFace; patch bottomWall; }
+    { name fz_x1;    type faceSet; action subset; source boxToFace; box ( 0.0 -0.1 -0.1) ( 2.0 0.1 3.15); }
+    { name fz_x1;    type faceZoneSet; action new; source setAndNormalToFaceZone; set fz_x1;    normal (0 1 0); }
+
+    { name fz_x2;    type faceSet; action new;    source patchToFace; patch bottomWall; }
+    { name fz_x2;    type faceSet; action subset; source boxToFace; box ( 1.0 -0.1 -0.1) ( 3.0 0.1 3.15); }
+    { name fz_x2;    type faceZoneSet; action new; source setAndNormalToFaceZone; set fz_x2;    normal (0 1 0); }
+
+    { name fz_x3;    type faceSet; action new;    source patchToFace; patch bottomWall; }
+    { name fz_x3;    type faceSet; action subset; source boxToFace; box ( 2.0 -0.1 -0.1) ( 4.0 0.1 3.15); }
+    { name fz_x3;    type faceZoneSet; action new; source setAndNormalToFaceZone; set fz_x3;    normal (0 1 0); }
+
+    { name fz_x5;    type faceSet; action new;    source patchToFace; patch bottomWall; }
+    { name fz_x5;    type faceSet; action subset; source boxToFace; box ( 4.0 -0.1 -0.1) ( 6.0 0.1 3.15); }
+    { name fz_x5;    type faceZoneSet; action new; source setAndNormalToFaceZone; set fz_x5;    normal (0 1 0); }
+
+    { name fz_x7p5;  type faceSet; action new;    source patchToFace; patch bottomWall; }
+    { name fz_x7p5;  type faceSet; action subset; source boxToFace; box ( 6.5 -0.1 -0.1) ( 8.5 0.1 3.15); }
+    { name fz_x7p5;  type faceZoneSet; action new; source setAndNormalToFaceZone; set fz_x7p5;  normal (0 1 0); }
+
+    { name fz_x10;   type faceSet; action new;    source patchToFace; patch bottomWall; }
+    { name fz_x10;   type faceSet; action subset; source boxToFace; box ( 9.0 -0.1 -0.1) (11.0 0.1 3.15); }
+    { name fz_x10;   type faceZoneSet; action new; source setAndNormalToFaceZone; set fz_x10;   normal (0 1 0); }
+
+    { name fz_x15;   type faceSet; action new;    source patchToFace; patch bottomWall; }
+    { name fz_x15;   type faceSet; action subset; source boxToFace; box (14.0 -0.1 -0.1) (16.0 0.1 3.15); }
+    { name fz_x15;   type faceZoneSet; action new; source setAndNormalToFaceZone; set fz_x15;   normal (0 1 0); }
+
+    { name fz_x20;   type faceSet; action new;    source patchToFace; patch bottomWall; }
+    { name fz_x20;   type faceSet; action subset; source boxToFace; box (19.0 -0.1 -0.1) (21.0 0.1 3.15); }
+    { name fz_x20;   type faceZoneSet; action new; source setAndNormalToFaceZone; set fz_x20;   normal (0 1 0); }
+
+    { name fz_x25;   type faceSet; action new;    source patchToFace; patch bottomWall; }
+    { name fz_x25;   type faceSet; action subset; source boxToFace; box (24.0 -0.1 -0.1) (26.0 0.1 3.15); }
+    { name fz_x25;   type faceZoneSet; action new; source setAndNormalToFaceZone; set fz_x25;   normal (0 1 0); }
+
+    { name fz_x30;   type faceSet; action new;    source patchToFace; patch bottomWall; }
+    { name fz_x30;   type faceSet; action subset; source boxToFace; box (29.0 -0.1 -0.1) (31.0 0.1 3.15); }
+    { name fz_x30;   type faceZoneSet; action new; source setAndNormalToFaceZone; set fz_x30;   normal (0 1 0); }
+);
+
+// ************************************************************************* //

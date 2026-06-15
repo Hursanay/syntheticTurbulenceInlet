@@ -1,0 +1,22 @@
+#!/bin/sh
+cd "${0%/*}" || exit                                # Run from this directory
+. "${WM_PROJECT_DIR:?}/bin/tools/RunFunctions"      # Tutorial run functions
+
+# Mesh
+runApplication blockMesh
+
+# Downstream sampling face zones (fz_x1..fz_x30, 10 stations) for the spanAv_x* function objects
+runApplication topoSet
+
+# Initial conditions
+[ -d 0 ] || cp -r 0.orig 0
+
+# Decompose for parallel run (cores set in system/decomposeParDict)
+runApplication decomposePar
+
+runParallel "$(getApplication)"
+
+# Reconstruct fields onto a single-process mesh
+runApplication reconstructPar -latestTime
+
+#------------------------------------------------------------------------------

@@ -1,16 +1,11 @@
 /*---------------------------------------------------------------------------*\
   =========                 |
   \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
-   \\    /   O peration     |
-    \\  /    A nd           | www.openfoam.com
+   \\    /   O peration     | www.openfoam.com
+    \\  /    A nd           |
      \\/     M anipulation  |
 -------------------------------------------------------------------------------
 Authors: Eirik Fyhn and Hursanay Fyhn
-
-Inspired by turbulentDFSEMInlet.
--------------------------------------------------------------------------------
-    Copyright (C) 2015 OpenFOAM Foundation
-    Copyright (C) 2016-2021 OpenCFD Ltd.
 -------------------------------------------------------------------------------
 License
     This file is part of OpenFOAM.
@@ -32,182 +27,87 @@ Class
     Foam::eddy
 
 Description
-    Class to describe eddies for the syntheticTurbulenceInletInletFvPatchVectorField
-    boundary condition.
-
-SourceFiles
-    eddy.C
-    eddyI.H
+    Single eddy used by turbulentSyntheticEddyInletFvPatchVectorField.
 
 \*---------------------------------------------------------------------------*/
 
-#ifndef syntheticTurbulenceInletFvPatchVectorField_eddy_H
-#define syntheticTurbulenceInletFvPatchVectorField_eddy_H
+#ifndef turbulentSyntheticEddyInletFvPatchVectorField_eddy_H
+#define turbulentSyntheticEddyInletFvPatchVectorField_eddy_H
 
 #include "vector.H"
 #include "point.H"
 #include "tensor.H"
 
-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-
 namespace Foam
 {
 
-// Forward Declarations
 class eddy;
 
 bool operator==(const eddy& a, const eddy& b);
 bool operator!=(const eddy& a, const eddy& b);
 
-/*---------------------------------------------------------------------------*\
-                            Class eddy Declaration
-\*---------------------------------------------------------------------------*/
 
 class eddy
 {
-    // Private Data
+    point position0_;
+    scalar x_;
+    vector sigma_;
+    vector alpha_;
+    tensor Rpg_;
+    scalar c1_;
 
-        static scalar GammaValues[8];
-        static UList<scalar> Gamma;
-
-        //- Reference position
-        point position0_;
-
-        //- Distance from reference position in normal direction
-        scalar x_;
-
-        //- Integral-length scales in 3-D space
-        vector sigma_;
-
-        //- Time-averaged intensity
-        vector alpha_;
-
-        //- Coordinate system transformation from local to global axes
-        //  X-direction aligned with max stress eigenvalue
-        tensor Rpg_;
-
-        //- Model coefficient c1
-        scalar c1_;
-
-    // Private Member Functions
-
-        //- Set the eddy scales: length, intensity
-        bool setScales
-        (
-            const scalar sigmaX,
-            const scalar gamma,
-            const vector& e,
-            const vector& lambda,
-            vector& sigma,
-            vector& alpha
-        ) const;
+    // Per-eddy streamwise convection velocity. Set at spawn time. The BC's
+    // convectEddies() advances x_ by deltaT*Uconv_ each step.
+    scalar Uconv_;
 
 public:
 
-    // Constructors
+    eddy();
 
-        //- Construct null
-        eddy();
-
-        //- Construct from components
-        eddy
-        (
-            const point& position0,     // reference position
-            const scalar x,             // distance from reference position
-            const scalar sigmaX,        // integral-length scale
-            const symmTensor& R,        // Reynolds stress tensor
-            const vector& e             // Random vector of 1's and -1's
-        );
-
-        //- Copy construct
-        eddy(const eddy& e);
+    eddy
+    (
+        const point& position0,
+        scalar x,
+        const vector& sigma,
+        const vector& alpha,
+        const tensor& Rpg,
+        scalar c1,
+        scalar Uconv
+    );
 
 
-    // Public Data
+    inline const point& position0() const noexcept;
+    inline scalar x() const noexcept;
+    inline scalar Uconv() const noexcept;
+    inline point position(const vector& n) const;
 
-        //- Flag to activate debug statements
-        static int debug;
+    inline scalar volume() const;
+    inline void move(scalar dx);
 
-
-    // Public Member Functions
-
-        // Access
-
-            //- Return the reference position
-            inline const point& position0() const noexcept;
-
-            //- Return the distance from the reference position
-            inline scalar x() const noexcept;
-
-            //- Return the length scales in 3-D space
-            inline const vector& sigma() const noexcept;
-
-            //- Return the time-averaged intensity
-            inline const vector& alpha() const noexcept;
-
-            //- Return the coordinate system transformation from local
-            //- principal to global axes
-            inline const tensor& Rpg() const noexcept;
-
-            //- Return the model coefficient c1
-            inline scalar c1() const noexcept;
-
-            //- Return the eddy position
-            inline point position(const vector& n) const;
-
-        // Helper functions
-
-            //- Volume
-            inline scalar volume() const;
-
-            //- Move the eddy
-            inline void move(const scalar dx);
-
-        // Evaluation
-
-            //- Return the fluctuating velocity contribution at local point xp
-            vector uPrime(const point& xp, const vector& n) const;
-
-    // Member Operators
-
-        void operator=(const eddy& e){
-            position0_ =e.position0_;
-            x_ =e.x_;
-            sigma_ =e.sigma_;
-            alpha_ =e.alpha_;
-            Rpg_ =e.Rpg_;
-            c1_ =e.c1_;
-        }
+    vector uPrime(const point& xp, const vector& n) const;
 
 
-    // Friend Operators
+    friend bool operator==(const eddy& a, const eddy& b)
+    {
+        return
+            a.position0_ == b.position0_
+         && a.x_ == b.x_
+         && a.sigma_ == b.sigma_
+         && a.alpha_ == b.alpha_
+         && a.Rpg_ == b.Rpg_
+         && a.c1_ == b.c1_
+         && a.Uconv_ == b.Uconv_;
+    }
 
-        friend bool operator==(const eddy& a, const eddy& b)
-        {
-            return
-             a.position0_ == b.position0_
-             && a.x_ == b.x_
-             && a.sigma_ == b.sigma_
-             && a.alpha_ == b.alpha_
-             && a.Rpg_ == b.Rpg_
-             && a.c1_ == b.c1_;
-        }
-
-        friend bool operator!=(const eddy& a, const eddy& b)
-        {
-            return !(a == b);
-        }
+    friend bool operator!=(const eddy& a, const eddy& b)
+    {
+        return !(a == b);
+    }
 };
- 
-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
 } // End namespace Foam
 
-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-
 #include "eddyI.H"
-
-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
 #endif
 
