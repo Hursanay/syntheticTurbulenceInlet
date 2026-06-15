@@ -1,0 +1,25 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+     \\/     M anipulation  |
+-------------------------------------------------------------------------------
+Description
+    Writes the (kinematic) wall shear stress field tau_w/rho [m^2/s^2] on the
+    walls. Skin-friction coefficient follows as
+        Cf   = 2*mag(wallShearStress)/Uref^2     (Uref = Umean = 17.71)
+    and friction velocity as
+        uTau = sqrt(mag(wallShearStress)).
+
+\*---------------------------------------------------------------------------*/
+
+type            wallShearStress;
+libs            ("libfieldFunctionObjects.so");
+
+patches         (bottomWall topWall);
+
+writeControl    runTime;
+writeInterval   1;
+
+// ************************************************************************* //

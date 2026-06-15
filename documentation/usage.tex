@@ -1,0 +1,439 @@
+\documentclass[
+ amsmath,amssymb,
+ aps,
+]{revtex4-2}
+
+% Packages
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{siunitx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+\hypersetup{
+    colorlinks=true,
+    allcolors=blue,
+    pdftitle={turbulentSyntheticEddyInlet usage guide},
+}
+\usepackage{cleveref}
+\crefname{section}{Sec.}{Secs.}
+\Crefname{section}{Section}{Sections}
+\crefname{table}{Tab.}{Tabs.}
+\Crefname{table}{Table}{Tables}
+\crefname{listing}{Listing}{Listings}
+\Crefname{listing}{Listing}{Listings}
+
+\renewcommand{\vec}[1]{\boldsymbol{#1}}
+\newcommand{\bR}{\mathsf{R}}
+
+% A light style for OpenFOAM case dictionaries.
+\definecolor{ofcomment}{rgb}{0.35,0.45,0.35}
+\definecolor{ofkeyword}{rgb}{0.10,0.10,0.55}
+\lstdefinestyle{foam}{
+    basicstyle=\ttfamily\footnotesize,
+    commentstyle=\color{ofcomment}\itshape,
+    keywordstyle=\color{ofkeyword}\bfseries,
+    columns=fullflexible,
+    keepspaces=true,
+    showstringspaces=false,
+    breaklines=true,
+    frame=single,
+    framerule=0.3pt,
+    rulecolor=\color{black!30},
+    morecomment=[l]{//},
+    morecomment=[s]{/*}{*/},
+    morekeywords={type,Umean,massFlow,rhoInf,Utau,swirlNumber,swirlAxis,swirlCenter,
+        customRName,customLName,customUmeanName,inletRcorrection,eddyDensity,nCellPerEddy,
+        eddyConvectionFactor,seed,Rscale,Lscale,wallPatches,correctionDistance,
+        libs,functions,fields,value,internalField,boundaryField,dimensions},
+}
+\lstset{style=foam}
+
+\begin{document}
+
+\title{The \textit{turbulentSyntheticEddyInlet} boundary condition\\
+       for OpenFOAM: usage and configuration guide}
+\author{Hursanay Fyhn and Eirik Holm Fyhn}
+\affiliation{SINTEF Energy Research}
+\email{eirik.fyhn@sintef.no}
+\date{\today}
+
+\begin{abstract}
+This guide is a practical reference for users of
+\textit{turbulentSyntheticEddyInlet}, a velocity inlet boundary condition for
+OpenFOAM-12 or later that synthesises turbulent fluctuations using a divergence-free
+synthetic eddy method (DFSEM). It shows the minimal configuration, explains how
+to drive the inlet by a steady or time-varying velocity or mass flow, describes
+how to supply custom Reynolds-stress, length-scale and mean-velocity profiles,
+and documents every dictionary entry with its default value. The companion document
+\textit{doc\_overview} describes the method itself and its derivation.
+\end{abstract}
+
+\maketitle
+
+%% ===========================================================================
+\section{Minimal setup}\label{sec:minimal}
+%% ===========================================================================
+The boundary condition is supplied as a shared library that must be loaded by
+the case. Add it to \texttt{system/controlDict},
+\begin{lstlisting}
+libs ("libturbulentSyntheticEddyInlet.so");
+\end{lstlisting}
+and set the inlet patch in the velocity field file \texttt{0/U}. In the minimal
+case only the boundary-condition type and a single flow target are required.
+Everything else, namely the wall patches, the wall distances and normals, the
+friction velocity, and the mean-velocity, Reynolds-stress and length-scale
+profiles, is detected from the mesh and built automatically.
+\begin{lstlisting}
+inlet
+{
+    type    turbulentSyntheticEddyInlet;
+    Umean   5.0;            // bulk mean velocity [m/s]
+}
+\end{lstlisting}
+
+The shipped \texttt{squareDuct} tutorial is a representative minimal case. It
+adds two optional but commonly useful entries, the inlet-side Reynolds-stress
+correction and a fixed random seed for run-to-run reproducibility.
+\begin{lstlisting}
+inlet
+{
+    type             turbulentSyntheticEddyInlet;
+    Umean            10;
+    inletRcorrection on;    // pre-distort target so realised R matches DNS
+    seed             536;   // reproducible eddy field
+}
+\end{lstlisting}
+
+%% ===========================================================================
+\section{Choosing the flow target}\label{sec:target}
+%% ===========================================================================
+The inlet is driven by one of two mutually exclusive targets, a mean velocity
+or a mass flow. The mode is inferred automatically from which key is present in
+the dictionary. If \texttt{massFlow} is given the boundary condition runs in
+mass-flow mode, otherwise it expects \texttt{Umean}.
+
+In mean-velocity mode the prescribed mean-velocity profile is rescaled so that
+its area average equals \texttt{Umean}.
+\begin{lstlisting}
+inlet
+{
+    type    turbulentSyntheticEddyInlet;
+    Umean   17.71;          // [m/s]
+}
+\end{lstlisting}
+
+In mass-flow mode the bulk velocity is recovered from the prescribed mass flow
+and the density. For an incompressible case the reference density
+\texttt{rhoInf} is used. For a compressible case the density comes from the flux
+field, so the same \texttt{massFlow} target works in both regimes.
+\begin{lstlisting}
+inlet
+{
+    type      turbulentSyntheticEddyInlet;
+    massFlow  3.65e-3;      // [kg/s]
+    rhoInf    1.2;          // reference density [kg/m^3], incompressible only
+}
+\end{lstlisting}
+
+The bulk velocity sets the friction velocity through the internal smooth-pipe
+correlation, and the friction velocity in turn scales the Reynolds stresses. A
+larger flow target therefore raises both the mean velocity and the turbulence
+intensity together, as it does in a real developing flow.
+
+%% ===========================================================================
+\section{Time-varying targets}\label{sec:timevarying}
+%% ===========================================================================
+Both \texttt{Umean} and \texttt{massFlow} are read as an OpenFOAM
+\texttt{Function1}, so the target may vary in time. A bare number is the
+constant form of a \texttt{Function1} and is the most common case. Any other
+\texttt{Function1} type works in its place. When the bulk velocity changes the
+friction velocity is re-evaluated from the instantaneous bulk Reynolds number
+and the Reynolds stresses are rescaled with it, so the turbulence intensity
+tracks the imposed flow rate rather than the mean alone.
+
+A tabulated target interpolates between time and value pairs. The
+\texttt{pulsatingInlet} tutorial uses a triangle wave that oscillates between
+\SI{7}{} and \SI{13}{m/s} about a mean of \SI{10}{m/s}.
+\begin{lstlisting}
+inlet
+{
+    type    turbulentSyntheticEddyInlet;
+    Umean   table
+    (
+        (0.000  10)
+        (0.005  13)
+        (0.010  10)
+        (0.015   7)
+        (0.020  10)
+    );
+}
+\end{lstlisting}
+
+A smooth oscillation is expressed with the \texttt{sine} type. The example below
+oscillates the mean velocity sinusoidally about \SI{10}{m/s} with an amplitude
+of \SI{3}{m/s} and a frequency of \SI{50}{Hz}.
+\begin{lstlisting}
+inlet
+{
+    type    turbulentSyntheticEddyInlet;
+    Umean   sine
+    {
+        frequency   50;
+        amplitude   3;
+        scale       1;
+        level       10;
+    }
+}
+\end{lstlisting}
+
+The same forms apply to \texttt{massFlow}. For example, a tabulated mass flow
+ramps the inlet from one operating point to another over time.
+\begin{lstlisting}
+inlet
+{
+    type      turbulentSyntheticEddyInlet;
+    massFlow  table ((0 2.0e-3) (0.1 3.65e-3));
+    rhoInf    1.2;
+}
+\end{lstlisting}
+
+%% ===========================================================================
+\section{Custom Reynolds stress, length scale and mean velocity}
+\label{sec:custom}
+%% ===========================================================================
+By default the mean velocity $\bar{\vec U}$, the Reynolds-stress tensor $\bR$
+and the integral length scale $L$ are taken from the bundled channel DNS data
+and mapped onto the patch automatically. Advanced users may override any of the
+three with their own fields through the keys \texttt{customUmeanName},
+\texttt{customRName} and \texttt{customLName}. Each key names a field that the
+boundary condition looks up from the mesh object registry and samples on the
+inlet patch.
+
+The bundled tensor is rotated into the global frame internally,
+whereas a user-supplied tensor is taken as given. The runtime downstream
+correction remains available with a custom $\bR$, since it only scales the
+overall amplitude of the prescribed profile and does not reshape it.
+
+The override fields must be available when the boundary condition initialises.
+A field that is placed in the start-time directory next to \texttt{0/U} is read
+from disk and registered automatically, so all that is needed is the field file
+itself and the matching key (\texttt{customRName}, \texttt{customLName} or
+\texttt{customUmeanName}). A field that is not stored on disk at the start
+time, for example one produced by another function object, must instead be
+registered before the boundary condition initialises. The \texttt{readFields}
+function object does this. 
+
+\paragraph{Velocity field \texttt{0/U}.} The inlet patch names the three custom
+fields.
+\begin{lstlisting}
+inlet
+{
+    type            turbulentSyntheticEddyInlet;
+    Umean           10.0;
+    customRName     R;
+    customLName     L;
+    customUmeanName UProfile;
+}
+\end{lstlisting}
+
+\paragraph{Reynolds-stress field \texttt{0/R}.} A
+\texttt{volSymmTensorField} in the global frame. The six components are ordered
+as
+\begin{equation*}
+  (\bR_{xx},\ \bR_{xy},\ \bR_{xz},\ \bR_{yy},\ \bR_{yz},\ \bR_{zz}).
+\end{equation*}
+\begin{lstlisting}
+dimensions      [0 2 -2 0 0 0 0];
+internalField   uniform (1.0 0.2 0.1 0.5 0.05 0.3);
+
+boundaryField
+{
+    inlet
+    {
+        type    fixedValue;
+        value   uniform (1.0 0.2 0.1 0.5 0.05 0.3);
+    }
+    outlet  { type zeroGradient; }
+    // periodic and processor patches as in the mesh
+}
+\end{lstlisting}
+
+\paragraph{Length-scale field \texttt{0/L}.} A \texttt{volScalarField} carrying
+the integral length scale in metres.
+\begin{lstlisting}
+dimensions      [0 1 0 0 0 0 0];
+internalField   uniform 0.005;
+
+boundaryField
+{
+    inlet   { type fixedValue; value uniform 0.005; }
+    outlet  { type zeroGradient; }
+}
+\end{lstlisting}
+
+\paragraph{Mean-velocity field \texttt{0/UProfile}.} A \texttt{volVectorField}
+giving the shape of the mean profile. It is rescaled to the \texttt{Umean} or
+\texttt{massFlow} target, so only its shape matters.
+\begin{lstlisting}
+dimensions      [0 1 -1 0 0 0 0];
+internalField   uniform (10 0 0);
+
+boundaryField
+{
+    inlet   { type fixedValue; value uniform (10 0 0); }
+    outlet  { type zeroGradient; }
+}
+\end{lstlisting}
+
+No further setup is needed: the three field files in the time directory are read
+and registered automatically when the boundary condition initialises. The fields
+may be uniform, as above, or vary across the patch through any standard OpenFOAM
+field specification.
+
+%% ===========================================================================
+\section{Self-correction schemes}\label{sec:correction}
+%% ===========================================================================
+Two optional corrections refine the realised Reynolds stresses, and both are off
+by default. The inlet-side correction makes the prescribed profile correct at the
+patch, while the downstream correction scales the whole profile so the target is
+recovered a short distance into the domain. They work well together and can be
+enabled on their own or at the same time.
+
+Enable the inlet-side correction with a single switch.
+\begin{lstlisting}
+inlet
+{
+    type             turbulentSyntheticEddyInlet;
+    Umean            10;
+    inletRcorrection on;
+}
+\end{lstlisting}
+
+Enable the downstream correction by giving a positive probe distance. The
+distance is measured into the domain along the patch normal and is usually a few
+boundary-layer thicknesses.
+\begin{lstlisting}
+inlet
+{
+    type               turbulentSyntheticEddyInlet;
+    Umean              10;
+    correctionDistance 0.05;   // probe distance into the domain [m]
+}
+\end{lstlisting}
+
+Enabling both gives a clean profile at the patch that is then amplified to the
+right level downstream. The downstream loop has a few optional tuning knobs, all
+listed in \cref{tab:keys}.
+\begin{lstlisting}
+inlet
+{
+    type                turbulentSyntheticEddyInlet;
+    Umean               10;
+    inletRcorrection    on;     // fix the profile shape at the patch
+    correctionDistance  0.05;   // recover the target downstream
+    downstreamMaxPasses 10;     // optional tuning
+}
+\end{lstlisting}
+
+When the downstream correction finishes, the converged Reynolds-stress tensor is
+written as a \texttt{volSymmTensorField} named \texttt{R\_converged} to the
+start-time directory. A later run can read that field back as a custom $\bR$ by
+setting \texttt{customRName R\_converged}, in the way described in
+\cref{sec:custom}, which reproduces the corrected inflow without repeating the
+correction. Because \texttt{R\_converged} sits in the start-time directory it is
+read automatically, so the restart needs only the \texttt{customRName} entry.
+
+%% ===========================================================================
+\section{Complete configuration reference}\label{sec:reference}
+%% ===========================================================================
+\Cref{tab:keys} lists every dictionary entry with its default value. A flow
+target, either \texttt{Umean} or \texttt{massFlow}, is the only required entry.
+A dash means the quantity is determined automatically when the key is absent.
+
+Two optional corrections improve the realised statistics and work well together.
+The inlet-side correction (\texttt{inletRcorrection}) fixes the shape of the
+Reynolds-stress profile so it is reproduced at the patch, while the downstream
+correction (\texttt{correctionDistance}) scales that profile uniformly so the
+prescribed turbulence is recovered a short distance into the domain. Enabling
+both gives a clean profile at the inlet that is amplified just enough to
+compensate the near-inlet decay.
+
+\begin{table*}[t]
+  \caption{Dictionary entries of \textit{turbulentSyntheticEddyInlet}, grouped
+    by role, with default values taken from the source. A dash denotes a
+    quantity that is detected or computed automatically.}
+  \label{tab:keys}
+  \footnotesize
+  \begin{ruledtabular}
+  \begin{tabular}{l l p{0.60\textwidth}}
+    Key & Default & Meaning \\
+    \colrule
+    \multicolumn{3}{l}{\emph{Flow target (one is required)}}\\
+    \texttt{Umean} & required & Area-averaged mean velocity, as a \texttt{Function1}. Selects mean-velocity mode. \\
+    \texttt{massFlow} & required & Mass flow rate, as a \texttt{Function1}. Selects mass-flow mode. \\
+    \texttt{rhoInf} & 1 & Reference density used in mass-flow mode for incompressible cases. \\
+    \colrule
+    \multicolumn{3}{l}{\emph{Turbulence input}}\\
+    \texttt{Utau} & auto & Friction velocity. Zero or absent auto-estimates it. A negative value acts as a lower bound on the estimate. \\
+    \texttt{Rscale} & 1 & Linear multiplier on the bundled Reynolds-stress tensor, preserving its wall-distance dependence. \\
+    \texttt{Lscale} & 1 & Linear multiplier on the bundled integral length scale. \\
+    \texttt{customRName} & -- & Name of a \texttt{volSymmTensorField} overriding the DNS $\bR$ (global frame). \\
+    \texttt{customLName} & -- & Name of a \texttt{volScalarField} overriding the DNS length scale $L$. \\
+    \texttt{customUmeanName} & -- & Name of a \texttt{volVectorField} overriding the DNS mean-velocity profile. \\
+    \texttt{inletRcorrection} & false & Inlet-side Monte-Carlo pre-correction of $\bR$ for non-uniformity across the patch. \\
+    \texttt{inletRcorrectionOverlaps} & 500 & Expected eddy-overlap count that sizes the Monte-Carlo trial population used by \texttt{inletRcorrection}. Larger values give smoother, costlier estimates. \\
+    \colrule
+    \multicolumn{3}{l}{\emph{Eddy population}}\\
+    \texttt{eddyDensity} & 5 & Target eddy density, setting the depth of the eddy box. \\
+    \texttt{nCellPerEddy} & 3 & Minimum eddy size in cells, a mesh-resolution floor. \\
+    \texttt{eddyConvectionFactor} & 0.5 & Eddy convection speed relative to the local mean velocity. \\
+    \texttt{seed} & 536 & RNG seed for reproducible eddies. A value of $-1$ draws a fresh random seed. \\
+    \colrule
+    \multicolumn{3}{l}{\emph{Geometry and swirl}}\\
+    \texttt{wallPatches} & auto & Explicit list of wall patches. Auto-detected (all \texttt{wallPolyPatch}) if absent. An empty list gives a wall-free inlet. \\
+    \texttt{swirlNumber} & 0 & Swirl number $S_n$ for a swirl about \texttt{swirlAxis}/\texttt{swirlCenter}. \\
+    \texttt{swirlAxis} & auto & Swirl axis. Auto-detected from the patch normal if absent. \\
+    \texttt{swirlCenter} & auto & Swirl centre. Auto-detected from the patch geometry if absent. \\
+    \colrule
+    \multicolumn{3}{l}{\emph{Downstream feedback}}\\
+    \texttt{correctionDistance} & 0 & Probe distance $\Delta$ downstream. Zero disables the runtime correction. \\
+    \texttt{downstreamWindowEddies} & 10 & Measurement window length in eddy-passage times. Grows automatically if a pass stalls. \\
+    \texttt{downstreamMaxPasses} & 10 & Maximum number of feedback passes. \\
+    \texttt{downstreamStartTime} & 0 & Simulation time before which the first pass is held off. \\
+    \texttt{downstreamMaxAmp} & 10 & Cap on the cumulative amplification of each mean stress, as a multiple of the reference. \\
+    \texttt{downstreamPatience} & 3 & Stop after this many passes without improvement, keeping the best. \\
+  \end{tabular}
+  \end{ruledtabular}
+\end{table*}
+
+%% ===========================================================================
+\section{Tutorials}\label{sec:tutorials}
+%% ===========================================================================
+Six tutorial cases under \texttt{tutorials/} exercise the features above.
+Each has \texttt{Allrun} and \texttt{Allclean} scripts. \Cref{tab:tutorials}
+summarises what each one demonstrates.
+
+\begin{table*}[t]
+  \caption{Tutorial cases and the features they exercise.}
+  \label{tab:tutorials}
+  \footnotesize
+  \begin{ruledtabular}
+  \begin{tabular}{l l p{0.55\textwidth}}
+    Tutorial & Inlet input & Demonstrates \\
+    \colrule
+    \texttt{squareDuct} & \texttt{Umean} & Minimal setup, automatic wall detection including corners, inlet-side correction, reproducible seed. \\
+    \texttt{Channel} & \texttt{Umean} & DNS-profile channel with the downstream runtime correction loop (\texttt{correctionDistance}). \\
+    \texttt{Annulus} & \texttt{massFlow}, \texttt{swirlNumber} & Compressible mass-flow inlet with swirl on curved annular walls. \\
+    \texttt{pulsatingInlet} & \texttt{Umean} table & Time-varying mean velocity carrying synthetic turbulence. \\
+    \texttt{customProfiles} & custom \texttt{R}/\texttt{L}/\texttt{U} & User-supplied fields on a periodic box. \\
+    \texttt{freeShear} & \texttt{Umean}, \texttt{Rscale}/\texttt{Lscale} & Wall-free inlet (\texttt{wallPatches ()}), intensity and length set by \texttt{Rscale}/\texttt{Lscale}. \\
+  \end{tabular}
+  \end{ruledtabular}
+\end{table*}
+
+\end{document}

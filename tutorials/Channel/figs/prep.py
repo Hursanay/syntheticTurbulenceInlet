@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Preprocessor for the DNS-vs-simulation comparison plots.
+
+Produces two files consumed by the gnuplot scripts:
+  * dns_Re395.dat  -- the Re_tau=395 DNS profile (already in wall units:
+                      r=y/h, U/Ub, L/h, R/Utau^2) as a plain text table.
+  * params.gp      -- gnuplot constants (h, Ub, Utau, Utau2, nu) so the
+                      simulation .xy profiles can be normalised inline.
+
+Utau / Ub are reproduced exactly as the syntheticTurbulenceInlet BC computes
+them at init (Colebrook smooth-pipe correlation), so this script can be run
+before any solver log exists.
+"""
+
+import math
+import os
+import re
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CASE = os.path.dirname(HERE)
+DNS_HEADER = os.path.expanduser(
+    "~/codes/customOpenFoamStuff/OFv12/turbulentSyntheticEddyInlet/dns/dnsCatalog.H"
+)
+
+# --------------------------------------------------------------------------- #
+# 1. Extract the Re_tau = 395 DNS arrays from dnsCatalog.H
+# --------------------------------------------------------------------------- #
+FLOAT = r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
+
+
+def parse_dns_array(txt, name):
+    """Pull the numbers out of `static const scalar <name>[N] = { ... };`."""
+    m = re.search(re.escape(name) + r"\s*\[\s*\d+\s*\]\s*=\s*\{(.*?)\}", txt, re.S)
+    if not m:
+        raise RuntimeError("array %s not found in %s" % (name, DNS_HEADER))
+    return [float(v) for v in re.findall(FLOAT, m.group(1))]
+
+
+with open(DNS_HEADER) as f:
+    HEADER_TXT = f.read()
+
+cols = ["r", "yplus", "U", "L", "Ruu", "Rvv", "Rww", "Ruv", "Ruw", "Rvw"]
+data = {c: parse_dns_array(HEADER_TXT, "Re395_" + c) for c in cols}
+
+n = len(data["r"])
+if any(len(v) != n for v in data.values()):
+    raise RuntimeError("DNS arrays have inconsistent lengths: "
+                       + ", ".join("%s=%d" % (c, len(data[c])) for c in cols))
+
+dns_path = os.path.join(HERE, "dns_Re395.dat")
+with open(dns_path, "w") as f:
+    f.write("# Re_tau=395 DNS profile (wall units), extracted from dnsCatalog.H\n")
+    f.write("# " + "  ".join("%-14s" % c for c in cols) + "\n")
+    for i in range(n):
+        f.write("  ".join("% .8e" % data[c][i] for c in cols) + "\n")
+print("wrote %s (%d points)" % (dns_path, n))
+
+# --------------------------------------------------------------------------- #
+# 2. Reproduce Utau / Ub as the BC does (see
+#    syntheticTurbulenceInletFvPatchVectorField.C:447-488)
+#    Incompressible setup: nu read from constant/physicalProperties,
+#    Umean read directly from 0/U inlet block (no rho, no area division).
+# --------------------------------------------------------------------------- #
+h = 1.0                  # channel half-height (dimensionless)
+delta = 2.0 * h          # full channel height; Re uses this length scale
+Wspan = math.pi * h      # spanwise width (pi*h)
+A = delta * Wspan        # inlet cross-sectional area (kept for reference)
+
+
+def read_inlet_umean(default=17.55):
+    path = os.path.join(CASE, "0.orig", "U")
+    try:
+        with open(path) as fh:
+            txt = fh.read()
+        m = re.search(
+            r"inlet\s*\{[^}]*?Umean\s+(" + FLOAT + r")", txt, re.S
+        )
+        if m:
+            return float(m.group(1)), "0.orig/U"
+    except OSError:
+        pass
+    return default, "default"
+
+
+def read_nu(default=2.5316e-3):
+    path = os.path.join(CASE, "constant", "physicalProperties")
+    try:
+        with open(path) as fh:
+            txt = fh.read()
+        m = re.search(
+            r"^\s*nu\s+(?:\[[^\]]*\]\s+)?(" + FLOAT + r")", txt, re.M
+        )
+        if m:
+            return float(m.group(1)), "constant/physicalProperties"
+    except OSError:
+        pass
+    return default, "default"
+
+
+Ub, Ub_src = read_inlet_umean()
+nu, nu_src = read_nu()
+
+Re = max(Ub, 1e-4) * delta / nu
+if Re < 3000.0:
+    sqf = math.sqrt(64.0 / Re)            # laminar f = 64/Re
+else:
+    sqf = 0.2                             # Colebrook smooth-pipe Newton
+    for _ in range(20):
+        F = 1.93 * math.log10(Re * sqf) * sqf * sqf - sqf - 0.537 * sqf * sqf
+        Fp = (1.93 * sqf / math.log(10.0)
+              + 3.86 * sqf * math.log10(Re * sqf)
+              - 1.0 - 1.074 * sqf)
+        if abs(Fp) < 1e-30:
+            break
+        sqf -= F / Fp
+Utau = max(Ub, 1e-4) * sqf / math.sqrt(8.0)
+Re_tau = Utau * h / nu
+
+# Authoritative values printed by the BC at init (from the solver log).
+# Set to None to use the reproduced values above.
+LOG_UTAU = None
+LOG_RETAU = None
+if LOG_UTAU is not None:
+    print("Utau (reproduced) = %.6f ; using solver-log value %.6f" % (Utau, LOG_UTAU))
+    Utau = LOG_UTAU
+    Re_tau = LOG_RETAU
+
+print("nu      = %.5e   (%s)" % (nu, nu_src))
+print("Ub      = %.4f   (%s)" % (Ub, Ub_src))
+print("Re      = %.1f  ->  %s" % (Re, "laminar" if Re < 3000 else "turbulent"))
+print("Utau    = %.5f" % Utau)
+print("Re_tau  = %.1f  (target: 395)" % Re_tau)
+
+params_path = os.path.join(HERE, "params.gp")
+with open(params_path, "w") as f:
+    f.write("# auto-generated by prep.py -- gnuplot constants\n")
+    f.write("h     = %.10g\n" % h)
+    f.write("Ub    = %.10g\n" % Ub)
+    f.write("Utau  = %.10g\n" % Utau)
+    f.write("Utau2 = %.10g\n" % (Utau * Utau))
+    f.write("nu    = %.10g\n" % nu)
+    f.write("Retau = %.10g\n" % Re_tau)
+print("wrote %s" % params_path)

@@ -1,4 +1,4 @@
 eddy/eddy.C
-syntheticTurbulenceInletFvPatchVectorField.C
+turbulentSyntheticEddyInletFvPatchVectorField.C
 
-LIB = $(FOAM_USER_LIBBIN)/libsyntheticTurbulenceInlet
+LIB = $(FOAM_USER_LIBBIN)/libturbulentSyntheticEddyInlet

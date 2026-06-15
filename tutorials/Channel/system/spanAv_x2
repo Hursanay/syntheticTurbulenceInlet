@@ -1,0 +1,29 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+-------------------------------------------------------------------------------
+Description
+    Spanwise- and streamwise-window-averaged y-profile of the time-averaged
+    fields at x = 2 h, by extruding cell layers up from the bottom-wall face
+    zone fz_x2 (built by topoSet). Profile covers the full 0..2h range.
+
+\*---------------------------------------------------------------------------*/
+
+type            layerAverage;
+libs            ("libfieldFunctionObjects.so");
+
+writeControl    runTime;
+writeInterval   1;
+setFormat       raw;
+
+zones           (fz_x2);
+axis            y;
+symmetric       false;           // full 0..2h profile (no folding)
+
+fields          (UMean UPrime2Mean);
+
+startTime       30;          // UMean/UPrime2Mean exist only after fieldAverage1 starts
+
+// ************************************************************************* //

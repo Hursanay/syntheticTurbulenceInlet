@@ -1,0 +1,546 @@
+\documentclass[
+ amsmath,amssymb,
+ aps,
+ twocolumn,
+]{revtex4-2}
+
+% Packages
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\graphicspath{{supplementary/}}
+\usepackage{siunitx}
+\usepackage{hyperref}
+\hypersetup{
+    colorlinks=true,
+    allcolors=blue,
+    pdftitle={turbulentSyntheticEddyInlet method overview},
+}
+\usepackage{cleveref}
+\crefname{equation}{Eq.}{Eqs.}
+\Crefname{equation}{Equation}{Equations}
+\crefname{section}{Sec.}{Secs.}
+\Crefname{section}{Section}{Sections}
+
+\renewcommand{\vec}[1]{\boldsymbol{#1}}
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\bR}{\mathsf{R}}
+\newcommand{\bQ}{\mathsf{Q}}
+\newcommand{\bT}{\mathsf{T}}
+\newcommand{\bP}{\mathsf{P}}
+\newcommand{\bD}{\mathsf{D}}
+
+\begin{document}
+
+\title{The \textit{turbulentSyntheticEddyInlet} boundary condition\\
+       for OpenFOAM: method overview}
+\author{Eirik Holm Fyhn and Hursanay Fyhn}
+\affiliation{SINTEF Energy Research, Trondheim, Norway}
+\email{eirik.fyhn@sintef.no}
+\date{\today}
+
+\begin{abstract}
+This is a reader's companion to the \textit{turbulentSyntheticEddyInlet} source
+code, a divergence-free synthetic-eddy velocity inlet for OpenFOAM-12 or later.
+It first explains what the boundary condition is for and how it is
+organised, then carries the eddy-parameter calculation through to the point where
+the parameters are seen to be fixed uniquely by the target Reynolds-stress
+tensor, places the result next to the original DFSEM and the ESI
+\texttt{turbulentDFSEMInlet}, and walks through the algorithms that the code uses
+to configure itself and to correct the realised statistics. The practical
+configuration reference lives in the companion document \textit{usage.pdf}.
+\end{abstract}
+
+\maketitle
+
+%% ===========================================================================
+\section{What the boundary condition does}\label{sec:overview}
+%% ===========================================================================
+Large-eddy simulation resolves the energy-containing turbulent motions and models
+only the smaller subgrid scales, which places a stronger requirement on the inlet
+than a Reynolds-averaged calculation does. The inflow must already contain
+fluctuations representative of the resolved eddies. In their absence the flow
+requires a long and unphysical development length before turbulence appears,
+which either contaminates the region of interest or forces an extended inlet
+section. When the imposed fluctuations carry appropriate intensities, length
+scales and spatial correlations, resolved turbulence develops within a few
+boundary-layer thicknesses of the patch.
+
+Several approaches exist for supplying turbulent inflow, among them
+precursor-simulation recycling~\cite{Lund1998} and digital
+filters~\cite{Klein2003}. The synthetic eddy method~\cite{Jarrin2006} instead
+represents the inflow as a superposition of randomly distributed model eddies
+whose velocity correlations reproduce a prescribed Reynolds-stress tensor. In the
+divergence-free variant (DFSEM)~\cite{Poletto2013} each eddy is defined through
+the Biot--Savart kernel, so the resulting field is solenoidal by construction and
+does not burden the pressure solver with the spurious divergence that a general
+synthetic field introduces, an effect that is most pronounced for incompressible
+flow. \textit{turbulentSyntheticEddyInlet} provides a DFSEM inlet for the OpenFOAM
+Foundation release~\cite{Weller1998}.
+
+The present implementation differs from existing DFSEM inlets in three respects.
+First, the eddy parameters are re-derived from the definition of the
+Reynolds-stress tensor and shown to be uniquely determined by it, which removes
+the dimensional and axis-ordering errors of earlier divergence-free
+implementations. Second, the boundary condition is self-correcting. It measures
+the statistics that the eddy ensemble actually realises and pre-distorts the
+target so that the prescribed profile is recovered a short distance into the
+domain, compensating the decay that every synthetic inflow undergoes over the
+first cells. Third, the wall geometry, the friction velocity and the turbulence
+profiles are determined automatically from the mesh and mapped onto an arbitrary
+inlet, so that the minimal input is a single bulk-velocity or mass-flow target
+while every internal quantity remains available to the user.
+
+The patch velocity is decomposed into a mean and a fluctuating component,
+\begin{equation}\label{eq:decomp}
+  \vec U(\vec x,t) = \vec U_{\mathrm{mean}}(\vec x,t) + \vec U'(\vec x,t).
+\end{equation}
+The mean profile is rescaled at every timestep so that the prescribed bulk
+velocity or mass flow is reproduced exactly, and the fluctuation $\vec U'$ is the
+synthetic-eddy field derived in \cref{sec:derivation}. The area-weighted average
+of $\vec U'$ over the patch is subtracted so that the fluctuations carry no net
+mass flux.
+
+%% ===========================================================================
+\section{Eddy parameters}\label{sec:derivation}
+%% ===========================================================================
+The fluctuation is written as a superposition of $N$ compact eddies,
+\begin{equation}\label{eq:uPrime}
+  \vec U'(\vec x) = \sum_{k=1}^N q(\vec r^{k}) \bQ_k\,
+    \bigl[\vec\sigma^k\odot(\vec r^{k}\times\vec\alpha^k)\bigr].
+\end{equation}
+Eddy $k$ is centred at $\vec x_k$ and is characterised by a rotation $\bQ_k$, the
+axis-length vector $\vec\sigma^k$ and the intensity vector $\vec\alpha^k$. The
+symbol $\odot$ denotes the Hadamar (componentwise) product,
+$(\vec a\odot\vec b)_\beta = a_\beta b_\beta$, and $\oslash$ the componentwise
+quotient, $(\vec a\oslash\vec b)_\beta = a_\beta/b_\beta$. The argument
+\begin{equation}\label{eq:r}
+  \vec r^k = \left[\bQ_k^{\bT}(\vec x - \vec x_k)\right] \oslash \vec\sigma^k
+\end{equation}
+is the displacement from the eddy centre, expressed in the principal axes of the
+eddy and normalised by its length scales, and the shape factor
+\begin{equation}\label{eq:q}
+  q(\vec r) =
+    \begin{cases}1-r^2 & r<1,\\ 0 & r\ge 1,\end{cases}
+    \qquad r = |\vec r|,
+\end{equation}
+confines each eddy to a unit ball in those coordinates. The centres $\vec x_k$
+are distributed at random over a volume centered at the inlet, and each component of $\vec\alpha^k$ is
+assigned a random sign, $\alpha^k_{\beta} = e_\beta^k\,|\alpha^k_{\beta}|$, where
+$e_\beta^k$ takes the values $+1$ and $-1$ with equal probability.
+
+The unknowns $\vec\sigma^k$, $\vec\alpha^k$ and $\bQ_k$ are determined by one
+requirement, that the second moments of \cref{eq:uPrime} equal the prescribed
+tensor,
+\begin{equation}\label{eq:R}
+  \bR_{\beta\gamma} = \overline{U'_\beta U'_\gamma}.
+\end{equation}
+The average runs over the random signs, written $\langle\cdot\rangle_\alpha$, and
+over the random centres, written $\langle\cdot\rangle_x$. Inserting
+\cref{eq:uPrime} and using the Levi-Civita symbol $\varepsilon_{abc}$ to expand
+the cross products gives
+\begin{equation}\label{eq:R_first}
+  \begin{split}
+  \bR_{\beta\gamma} = \Biggl\langle\sum_{kl} q(\vec r^k) q(\vec r^l)
+    \left(\bQ_k\right)_{\beta m} \left(\bQ_l\right)_{\gamma n}
+    \sigma^k_m \sigma^l_n \\
+    \times\,\varepsilon_{mij}\varepsilon_{nab}\,r^k_i r^l_a
+    \left\langle \alpha^k_j \alpha^l_b\right\rangle_\alpha\Biggr\rangle_x.
+  \end{split}
+\end{equation}
+Performing the sign average first, two intensity factors give a nonzero
+contribution only when they carry the same component index and belong to the same
+eddy, because the signs of distinct factors are independent and average to zero.
+Hence $\langle \alpha^k_j \alpha^l_b\rangle_\alpha
+   = \delta_{jb}\delta_{kl}|\alpha^k_j|^2$, which removes the off-diagonal and
+inter-eddy terms and reduces the double sum to a single sum over eddies,
+\begin{equation}\label{eq:R_second}
+  \begin{split}
+  \bR_{\beta\gamma} = \Biggl\langle\sum_{k}\left(\bQ_k\right)_{\beta m}
+    |\alpha^k_j|^2 \sigma^k_m \sigma^k_n
+    \varepsilon_{mij}\varepsilon_{naj} \\
+    \times\, q(\vec r^k)^2 r^k_i r^k_a \left(\bQ_k^{\bT}\right)_{n\gamma}
+    \Biggr\rangle_x.
+  \end{split}
+\end{equation}
+
+Because the kernel has compact support, only eddies lying within their own extent
+of the evaluation point contribute, so the position average is local. If $\bQ^k$,
+$\vec\sigma^k$ and $\vec\alpha^k$ are taken to vary slowly over the scale of a
+single eddy, which holds when the eddies are small compared with the length scale
+over which $\bR$ varies, the sum reduces to $N$ identical contributions from a
+representative eddy. By symmetry $\langle q(\vec r^k)^2 r^k_i r^k_a\rangle_x$
+vanishes off the diagonal $i=a$, and a change of variables to the principal axes
+evaluates the diagonal term in closed form,
+\begin{equation}\label{eq:integral}
+  \left\langle \left[q(\vec r^k) r^k_i\right]^2\right\rangle_x
+    = \frac{\sigma^k_x\sigma^k_y\sigma^k_z}{V_0}
+      \int_{r\le 1}\dd^3 r\,[q(\vec r) r_i]^2
+    = \frac{8 V_e^k}{315 V_0},
+\end{equation}
+where $V_e^k = 4\pi\sigma^k_x\sigma^k_y\sigma^k_z/3$ is the eddy volume and $V_0$
+the volume of the region the eddies are spawned in. Contracting the two
+Levi-Civita symbols with
+$\varepsilon_{mij}\varepsilon_{nij} = \delta_{mn}(\varepsilon_{mij})^2$ reduces
+the representative term to
+\begin{equation}\label{eq:R_third}
+  \bR_{\beta\gamma} = \frac{8 V_e^k N}{315 V_0}
+    \left(\bQ_k\right)_{\beta m}(\varepsilon_{mij}\alpha_j \sigma^k_m)^2
+    \left(\bQ_k^{\bT}\right)_{m\gamma}.
+\end{equation}
+
+The right-hand side of \cref{eq:R_third} has the form of an orthogonal
+conjugation of a diagonal matrix. The left-hand side is a real symmetric tensor,
+whose spectral decomposition $\bR = \bP\bD\bP^{\bT}$ has exactly that form, with
+$\bP$ orthogonal and choosable as a rotation.
+Matching the two forces the eddy
+rotation to be the eigenvector matrix, $\bQ^k = \bP$, and equates the diagonal
+entries,
+\begin{equation}\label{eq:lambda_eq}
+  \frac{8 V_e^k N}{315 V_0}(\varepsilon_{mij}\alpha_j \sigma^k_m)^2 = \lambda_m,
+\end{equation}
+$\lambda_m$ being the eigenvalues of $\bR$. These are three linear equations in
+the three squared intensities, and they have the solution,
+\begin{equation}\label{eq:alpha}
+  (\alpha_m^k)^2
+   = \frac{315 V_0}{16 V_e^k N}\left(-\,\frac{\lambda_m}{\sigma_m^2}
+     + \frac{\lambda_{m+1}}{\sigma_{m+1}^2}
+     + \frac{\lambda_{m+2}}{\sigma_{m+2}^2}\right),
+\end{equation}
+where indices read mod 3. Each squared intensity remains non-negative only if the
+length scales are constrained. With the eigenvalues ordered
+$\lambda_3 \ge \lambda_2 \ge \lambda_1$, this is ensured in the
+boundary condition by the choice
+$\sigma^k_1 = \sigma^k_2 = \sigma^k_3/\gamma$ with
+\begin{equation}\label{eq:gamma}
+  \gamma = \max\left(1, \sqrt{\frac{\lambda_3}{\lambda_1 + \lambda_2}}\right).
+\end{equation}
+The remaining degree of freedom, the overall size $\sigma^k_3$, is fixed by the
+local integral length scale $L$.
+
+A large $\gamma$ shrinks the two in-plane axis lengths through
+$\sigma^k_1 = \sigma^k_2 = \sigma^k_3/\gamma$ and, through \cref{eq:alpha}, drives
+the eddy intensities to very large values. To avoid this, $\gamma$ is capped at
+$\sqrt{8}$, and eddies whose target tensor would require a larger value, that is
+$\lambda_3 > 8(\lambda_1 + \lambda_2)$, are not spawned. As \cref{fig:lumley}
+shows, $\gamma$ remains close to unity over most of the realizable states and
+grows only towards the one-component limit, so the cap excludes only a small
+region of the Lumley triangle and leaves the great majority of physically
+occurring Reynolds-stress tensors unaffected.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=1.0\linewidth]{lumley_gamma.png}
+  \caption{The aspect ratio $\gamma$ of \cref{eq:gamma} over the Lumley triangle
+    of realizable anisotropy states, parameterised by the invariants $\xi$ and
+    $\eta$. The value stays near unity across most of the triangle and rises only
+    towards the one-component corner (1C), so the cap $\gamma \le \sqrt{8}$ removes
+    only a small region near that corner. The dashed line is the $\gamma = 1$
+    boundary, and 3C and 2C mark the isotropic and two-component-axisymmetric
+    limits.}
+  \label{fig:lumley}
+\end{figure}
+
+In the code the prefactor of \cref{eq:alpha} is
+absorbed into a single per-eddy amplitude,
+\begin{equation}\label{eq:C1}
+  C_{1,k} = \sqrt{\frac{315\,V_0}{16\,N\,V_e^k}},
+\end{equation}
+so that \cref{eq:uPrime} is evaluated with unit-prefactor intensities multiplied
+by $C_{1,k}$.
+
+Since the derivation makes no reference to a particular geometry
+or eddy-box size, the same parameters hold at any scale and on any patch, which is
+what allows the method to be applied to arbitrary geometries without compromising
+the turbulence production.
+
+%% ===========================================================================
+\section{Relation to earlier DFSEM implementations}\label{sec:comparison}
+%% ===========================================================================
+The eddy sum \cref{eq:uPrime} is shared with the original DFSEM of Poletto, Craft
+and Revell~\cite{Poletto2013}, but the parameters that go into it are not. The
+expressions published there do not carry consistent units, so a set of parameters
+tuned on one geometry produces a different Reynolds-stress tensor when reused on
+another, and the global normalisation is read from a tabulated function of the
+aspect ratio rather than obtained from the eddy-shape integral \cref{eq:integral}.
+
+The \texttt{turbulentDFSEMInlet} shipped in the ESI OpenFOAM
+release~\cite{OpenFOAMturbulentDFSEMInlet} inherits
+those parameters and introduces three further departures from the derivation
+above. It forms the scaled coordinate as
+$\bQ_k^{\bT}\left[(\vec x - \vec x_k)\oslash\vec\sigma_k\right]$, dividing by the
+axis lengths before the rotation instead of after as in \cref{eq:r}. Since the
+lengths live in the eddy frame, doing this in the wrong order cross-couples the
+axes for any eddy not aligned with the mesh and stretches it along the wrong
+direction. It also replaces the scalar shape \cref{eq:q} with a vector,
+$1 - \vec r\odot\vec r_p$, and multiplies it componentwise into $\vec\sigma_k$.
+Either of these alone breaks the solenoidal property, so the ESI field is not in
+fact divergence-free. A third difference concerns the respawning of convected
+eddies. When an eddy leaves the eddy box it should be reintroduced with its centre
+drawn uniformly over the inflow face. The ESI scheme instead returns it to the
+upstream half of the box, which leaves the remaining half underpopulated, changing
+the statistics, and introduces discontinuous changes in the velocity at the patch.
+In the present implementation the
+respawn position is drawn uniformly over the box, consistent with the assumption
+underlying \cref{eq:integral}.
+
+The three formulations can be compared directly through their reproduction of a
+prescribed Reynolds-stress tensor, independently of any flow solver.
+\Cref{fig:Rcomparison} reports such a comparison from a stationary Monte Carlo
+ensemble. At each wall-normal location of the channel DNS of Moser, Kim and
+Mansour~\cite{Moser1999} at $Re_\tau \approx 590$, the local DNS tensor is taken as the target, a
+population of approximately twenty million synthetic eddies is drawn on a unit
+($1 \times 1$) patch, and the realised second moments are accumulated. The three
+formulations use the same random draws and differ only in their eddy parameters
+and kernel, which isolates these choices from statistical noise. The present
+parameters reproduce all six components across the channel.
+The two other methods are scaled differently and have a $\gamma$-lookup table that
+determines the prefactor.
+The Monte Carlo
+program and the plotting script are provided in the
+\texttt{supplementary} folder.
+
+\begin{figure*}[tb]
+  \centering
+  \includegraphics[width=\linewidth]{dfsem_R_comparison.pdf}
+  \caption{Reproduction of the six Reynolds-stress components by the present
+    \texttt{turbulentSyntheticEddyInlet} (TSEI), the ESI OpenFOAM-v2312
+    \texttt{turbulentDFSEMInlet} (v2312 DFSEM)~\cite{OpenFOAMturbulentDFSEMInlet}
+    and the original Poletto--Craft--Revell DFSEM
+    (PCR-DFSEM)~\cite{Poletto2013}, normalised by $u_\tau^2$ and plotted
+    against the wall-normal coordinate $y/h$. Each curve is a stationary Monte
+    Carlo ensemble of approximately twenty million synthetic eddies on a unit
+    patch, with the local channel DNS of Moser, Kim and Mansour~\cite{Moser1999} at
+    $Re_\tau \approx 590$ as the target at every wall-normal location (open
+    circles).
+    The generating code is in the \texttt{supplementary} folder.}
+  \label{fig:Rcomparison}
+\end{figure*}
+
+%% ===========================================================================
+\section{Implementation and algorithms}\label{sec:features}
+%% ===========================================================================
+All geometry- and profile-dependent quantities are constructed once, on the first
+solver update, when the mesh is read. Each subsequent update is inexpensive. The
+eddies are convected and respawned, their contributions are summed, the spatial
+mean is subtracted and the mean profile is added. When the downstream correction
+is active, a separate controller is advanced in step with this loop.
+
+\subsection{Configuration read from the mesh}
+The only entry the user must supply is the flow target. The remaining quantities
+are reconstructed from the geometry. Patches whose run-time type is
+\texttt{wallPolyPatch} are treated as walls unless \texttt{wallPatches} overrides
+the list. For each inlet face the nearest wall face determines the wall distance,
+taken as the perpendicular offset to that face's plane, and the wall-normal
+direction is the area-weighted mean of the inward normals of the wall faces close
+to the nearest one, which keeps it well defined at corners where two walls are
+nearly equidistant. The largest wall distance on the patch is taken as the
+half-height $h$, and determines the characteristic size $D = 2h$ of the
+inlet.
+
+A bulk Reynolds number $\mathrm{Re} = U_b D/\nu$ is then formed, where $U_b$ is
+the bulk velocity and $\nu$ the kinematic viscosity. The friction velocity
+$U_\tau$ follows from the smooth-pipe relation $U_\tau = U_b\sqrt{f/8}$, in which
+the Darcy friction factor $f$ is the laminar value $f = 64/\mathrm{Re}$ when
+$\mathrm{Re} < 3000$ and otherwise solves, by Newton iteration, the smooth-pipe
+Colebrook relation~\cite{Colebrook1939} with the Princeton Superpipe coefficients
+of McKeon, Zagarola and Smits~\cite{McKeon2005},
+\begin{equation}\label{eq:colebrook}
+  \frac{1}{\sqrt{f}} = 1.93\,\log_{10}\!\left(\mathrm{Re}\,\sqrt{f}\right) - 0.537.
+\end{equation}
+With the wall distance and $U_\tau$ in hand the code interpolates the mean
+velocity, the tensor $\bR$ and the length scale $L$ from bundled channel DNS data at
+$Re_\tau \in \{180, 395, 590\}$~\cite{Moser1999}, turning $\bR$ from the DNS wall-aligned axes into
+the local face axes, scaling $\bR$ by $U_\tau^2$ and $L$ by the half-height $h$. Since this lookup is keyed on wall distance alone, an unchanged
+dictionary carries over to a completely different inlet shape. The multipliers
+\texttt{Rscale} and \texttt{Lscale} stretch the bundled $\bR$ and $L$ without
+disturbing their wall-distance profiles. A time-varying target is allowed, and
+when the bulk velocity moves the friction velocity and the stresses
+($\bR \propto U_\tau^2$) move with it.
+The bundled $L$ is the measured streamwise two-point integral length, which is
+noticeably larger than the algebraic estimate. 
+
+\subsection{Periodic ghost eddies}
+A cyclic patch pair requires the fluctuating field to repeat across it,
+$\vec U'(\vec x) = \vec U'(\vec x + \vec L)$ with $\vec L$ the cyclic translation.
+The eddies are spawned at independent random positions, so the eddy population is
+not itself periodic and the field generated on a cyclic patch does not match the
+field on its partner. Periodicity is restored by giving each eddy an image
+displaced by the cyclic transform, so that an eddy near one patch also acts on
+the other. The code identifies cyclic neighbours by their run-time type
+(\texttt{cyclicPolyPatch}) and applies the patch's stored transform to place
+these images, after which the superposed $\vec U'$ satisfies the cyclic condition.
+
+\subsection{Correcting the realised stresses}
+By default the eddies are built directly from the prescribed $\bR$, and the
+realised statistics are whatever that population produces. These need not match
+the target exactly. Finite-sized eddies cannot fully resolve a sharply varying
+$\bR$ near a wall, and any synthetic field decays before it becomes physical
+turbulence. Two optional corrections address these discrepancies in turn, each
+measuring the $\bR$ that the eddy ensemble actually produces and moving the target
+towards the prescribed profile. Both are disabled by default. The inlet-side
+correction sets the shape of the profile, and the downstream correction sets its
+amplitude.
+
+The inlet-side correction, enabled by \texttt{inletRcorrection}, runs once before
+time stepping and adds no per-step cost. The intensities of \cref{eq:alpha}
+reproduce a given $\bR$ exactly only where it is close to uniform over the size of
+an eddy, so near a wall, where $\bR$ varies rapidly, finite eddies fall short. A
+Monte-Carlo procedure at initialisation repeatedly spawns a trial eddy population
+and samples the realised stresses on a Poisson-disk subset~\cite{Bridson2007} of
+the faces. It then nudges the per-face target with an additive Landweber
+step~\cite{Landweber1951} on kernel-smoothed residuals and restores positive
+definiteness with a Jacobi eigenvalue projection,
+iterating until a component-wise residual falls below tolerance. The trial
+population is spread across the MPI ranks and the sampled stresses reduced, so the
+procedure stays cheap even on large patches. Since it acts face by face, it places
+no restriction on the form of $\bR$ and handles an arbitrary distribution over the
+unstructured patch, and because each pass is inexpensive it can afford to take
+several.
+
+The downstream correction, enabled by a positive \texttt{correctionDistance},
+runs during the simulation. As noted above, a tensor reproduced exactly at the
+patch still decays over the first cells before the field becomes real
+turbulence~\cite{Keating2004}, so what matters is the turbulence a short distance into the domain.
+The correction therefore injects a correspondingly larger amount at the inlet,
+calibrated so the prescribed profile is recovered a distance $\Delta$ downstream.
+One probe is placed per inlet face at that plane, and velocity statistics are
+gathered there over a window of eddy-passage times. From the area-weighted mean of
+the realised tensor it forms a scaling factor and applies it to the whole
+prescribed profile. The
+loop runs for a few passes and keeps the best result, stopping once the residual
+converges or stops improving. The final rescaled tensor is written as a
+\texttt{volSymmTensorField} to the start-time directory, so that a later run can
+read it back as a custom $\bR$ and skip the correction. Because it rescales only
+the amplitude and leaves
+the wall-normal shape untouched, the inlet profiles stay smooth and free of
+localised velocity spikes. It combines naturally with the inlet-side correction
+above, which sets the shape, and since only the amplitude changes it places no
+restriction on the form of $\bR$ and remains available for a fully user-specified
+profile.
+
+\subsection{Swirl}
+An optional swirl may be superimposed about a swirl axis and centre, set through a swirl number
+\begin{equation}\label{eq:swirl}
+  S_n = \frac{\int \rho\,\bar u_x\,\bar u_\theta\,r^2\,\dd r}
+             {\bar r\int \rho\,\bar u_x^2\,r\,\dd r},
+\end{equation}
+which is inverted for the tangential velocity under the assumption
+$\bar u_\theta = f_\theta\,r\,\bar u_x$ with $f_\theta$ constant. The axis and
+centre of the swirl are found from the patch geometry or set explicitly through
+\texttt{swirlAxis} and \texttt{swirlCenter}.
+
+\subsection{Reproducibility}
+Every random draw comes from a seeded \texttt{std::mt19937}, controlled by
+\texttt{seed} (default $536$, with $-1$ requesting a fresh seed every simulation), so a run repeats
+bit for bit at a fixed seed and processor count.
+
+\begin{figure}[tb]
+  \centering
+  \includegraphics[width=\linewidth]{channel_R_streamwise.pdf}
+  \caption{Streamwise development of the Reynolds-stress components
+    ($\bR_{xx}, \bR_{yy}, \bR_{zz}, \bR_{xy}$, each normalised by $u_\tau^2$) in
+    the \texttt{Channel} tutorial at $Re_\tau = 395$, against the
+    wall-normal coordinate $y/h$. One half-width carries the inlet-side
+    correction, the other also has the downstream correction. Curves run from the inlet
+    (dark) through the $1h$, $10h$, $20h$ and $30h$ stations (light), with the
+    dashed line the channel DNS of Moser, Kim and Mansour~\cite{Moser1999}.}
+  \label{fig:channel_R}
+\end{figure}
+%% ===========================================================================
+\section{Test case: turbulent channel flow}\label{sec:channel}
+%% ===========================================================================
+The plane channel is a convenient verification case, since well-resolved DNS
+statistics are available for comparison and the bundled profiles correspond to
+it. The \texttt{Channel} tutorial is an incompressible LES run with the
+\texttt{incompressibleFluid} module of \texttt{foamRun} and a dynamic
+$k$-equation subgrid model. With a half-height $h = \SI{1}{\meter}$ the box
+extends $35h$ in the flow direction and $\pi h$ across the span, closed by
+no-slip walls and cyclic side patches, on roughly $1$ million cells clustered
+toward the walls. The inlet runs at a bulk velocity of \SI{17.55}{\meter\per\second}
+and a friction velocity of \SI{1}{\meter\per\second}, which puts it at
+$Re_\tau \approx 395$, the operating point of the bundled DNS~\cite{Moser1999}.The case is run twice, identical apart from the correction of
+\cref{sec:features}: in one run the inlet-side correction matches the target at
+the patch, in the other the downstream correction is set to recover it at
+$\Delta = 10h$.
+
+\Cref{fig:channel_R} compares the two corrections against the DNS, using the
+spanwise symmetry of the channel to show one correction on each half-width. The
+inlet-side run matches the DNS target at the patch and then decays slightly
+as the synthetic field adjusts to the resolved dynamics. The downstream run
+begins above the target and relaxes onto the DNS reference at the prescribed
+distance, as intended.
+
+\vspace{0.7cm}
+%% ===========================================================================
+\onecolumngrid
+\begingroup
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}%
+  {0.25cm \@plus1ex \@minus.2ex}{0.12cm}%
+  {\centering\normalfont\large\bfseries}}%
+\makeatother
+\section*{References}%
+\endgroup
+\twocolumngrid
+%% ===========================================================================
+\begin{thebibliography}{99}
+
+\bibitem{Lund1998} T. S. Lund, X. Wu, K. D. Squires,
+  \textit{Generation of turbulent inflow data for spatially-developing boundary
+  layer simulations}, Journal of Computational Physics 140 (1998) 233--258.
+
+\bibitem{Klein2003} M. Klein, A. Sadiki, J. Janicka,
+  \textit{A digital filter based generation of inflow data for spatially
+  developing direct numerical or large eddy simulations}, Journal of
+  Computational Physics 186 (2003) 652--665.
+
+\bibitem{Jarrin2006} N. Jarrin, S. Benhamadouche, D. Laurence, R. Prosser,
+  \textit{A synthetic-eddy-method for generating inflow conditions for
+  large-eddy simulations}, International Journal of Heat and Fluid Flow 27
+  (2006) 585--593.
+
+\bibitem{Poletto2013} R. Poletto, T. Craft, A. Revell,
+  \textit{A new divergence-free synthetic eddy method for the reproduction of
+  inlet flow conditions for LES}, Flow, Turbulence and Combustion 91 (2013)
+  519--539. doi:10.1007/s10494-013-9488-2
+
+\bibitem{Weller1998} H. G. Weller, G. Tabor, H. Jasak, C. Fureby,
+  \textit{A tensorial approach to computational continuum mechanics using
+  object-oriented techniques}, Computers in Physics 12 (1998) 620--631.
+
+\bibitem{OpenFOAMturbulentDFSEMInlet} OpenCFD Ltd,
+  \textit{turbulentDFSEMInlet boundary condition}, OpenFOAM v2312 user guide.
+
+\bibitem{Moser1999} R. D. Moser, J. Kim, N. N. Mansour,
+  \textit{Direct numerical simulation of turbulent channel flow up to
+  $Re_\tau = 590$}, Physics of Fluids 11 (1999) 943--945. doi:10.1063/1.869966
+
+\bibitem{Colebrook1939} C. F. Colebrook,
+  \textit{Turbulent flow in pipes, with particular reference to the transition
+  region between the smooth and rough pipe laws}, Journal of the Institution of
+  Civil Engineers 11 (1939) 133--156. doi:10.1680/ijoti.1939.13150
+
+\bibitem{McKeon2005} B. J. McKeon, M. V. Zagarola, A. J. Smits,
+  \textit{A new friction factor relationship for fully developed pipe flow},
+  Journal of Fluid Mechanics 538 (2005) 429--443.
+  doi:10.1017/S0022112005005501
+
+\bibitem{Bridson2007} R. Bridson,
+  \textit{Fast Poisson disk sampling in arbitrary dimensions}, ACM SIGGRAPH 2007
+  Sketches, p. 22. doi:10.1145/1278780.1278807
+
+\bibitem{Landweber1951} L. Landweber,
+  \textit{An iteration formula for Fredholm integral equations of the first
+  kind}, American Journal of Mathematics 73 (1951) 615--624. doi:10.2307/2372313
+
+\bibitem{Keating2004} A. Keating, U. Piomelli, E. Balaras, H.-J. Kaltenbach,
+  \textit{A priori and a posteriori tests of inflow conditions for large-eddy
+  simulation}, Physics of Fluids 16 (2004) 4696--4712. doi:10.1063/1.1811672
+
+\end{thebibliography}
+
+\end{document}

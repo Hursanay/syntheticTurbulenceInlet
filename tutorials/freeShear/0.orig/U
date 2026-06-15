@@ -1,0 +1,53 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  12
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       volVectorField;
+    location    "0";
+    object      U;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+dimensions      [0 1 -1 0 0 0 0];
+
+internalField   uniform (10 0 0);
+
+boundaryField
+{
+    // No-wall / free-shear inlet. wallPatches () disables wall detection, so
+    // there is no wall-distance scaling of the Reynolds-stress profile. The
+    // turbulence is set directly by the reference knobs: Rscale scales the stress
+    // variance (intensity) and Lscale scales the eddy length. nCellPerEddy keeps
+    // the eddies resolved on this coarse mesh.
+    inlet
+    {
+        type            turbulentSyntheticEddyInlet;
+        Umean           10;
+        wallPatches     ();
+        Rscale          0.04;
+        Lscale          1.0;
+        nCellPerEddy    5;
+    }
+    outlet
+    {
+        type            pressureInletOutletVelocity;
+        value           uniform (0 0 0);
+    }
+    freestream
+    {
+        type            slip;
+    }
+    "procBoundary.*"
+    {
+        type            processor;
+        value           $internalField;
+    }
+}
+
+// ************************************************************************* //
