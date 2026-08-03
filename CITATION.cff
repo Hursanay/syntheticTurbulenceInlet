@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the article in preferred-citation."
+title: turbulentSyntheticEddyInlet
+abstract: >-
+  A self-correcting, divergence-free synthetic-eddy velocity inlet
+  boundary condition for OpenFOAM-12 or later.
+type: software
+authors:
+  - family-names: Fyhn
+    given-names: Hursanay
+    email: hursanay.fyhn@sintef.no
+    affiliation: "SINTEF Energy Research, Trondheim, Norway"
+  - family-names: Fyhn
+    given-names: Eirik Holm
+    email: eirik.fyhn@sintef.no
+    affiliation: "SINTEF Energy Research, Trondheim, Norway"
+license: GPL-3.0-or-later
+repository-code: "https://github.com/Hursanay/syntheticTurbulenceInlet"
+preferred-citation:
+  type: article
+  authors:
+    - family-names: Fyhn
+      given-names: Eirik Holm
+    - family-names: Fyhn
+      given-names: Hursanay
+  title: "turbulentSyntheticEddyInlet: A self-correcting, divergence-free synthetic-eddy boundary condition for OpenFOAM"
+  journal: SoftwareX
+  volume: 35
+  start: 102907
+  year: 2026
+  month: 9
+  doi: 10.1016/j.softx.2026.102907

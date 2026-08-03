@@ -78,8 +78,8 @@ divergence-free variant (DFSEM)~\cite{Poletto2013} each eddy is defined through
 the Biot--Savart kernel, so the resulting field is solenoidal by construction and
 does not burden the pressure solver with the spurious divergence that a general
 synthetic field introduces, an effect that is most pronounced for incompressible
-flow. \textit{turbulentSyntheticEddyInlet} provides a DFSEM inlet for the OpenFOAM
-Foundation release~\cite{Weller1998}.
+flow. \textit{turbulentSyntheticEddyInlet}~\cite{Fyhn2026SoftwareX} provides a
+DFSEM inlet for the OpenFOAM Foundation release~\cite{Weller1998}.
 
 The present implementation differs from existing DFSEM inlets in three respects.
 First, the eddy parameters are re-derived from the definition of the
@@ -540,6 +540,11 @@ distance, as intended.
 \bibitem{Keating2004} A. Keating, U. Piomelli, E. Balaras, H.-J. Kaltenbach,
   \textit{A priori and a posteriori tests of inflow conditions for large-eddy
   simulation}, Physics of Fluids 16 (2004) 4696--4712. doi:10.1063/1.1811672
+
+\bibitem{Fyhn2026SoftwareX} E. H. Fyhn, H. Fyhn,
+  \textit{turbulentSyntheticEddyInlet: A self-correcting, divergence-free
+  synthetic-eddy boundary condition for OpenFOAM}, SoftwareX 35 (2026) 102907.
+  doi:10.1016/j.softx.2026.102907
 
 \end{thebibliography}
 

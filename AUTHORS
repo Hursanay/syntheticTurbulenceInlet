@@ -1,8 +1,8 @@
 Authors and copyright
 =====================
 
-turbulentSyntheticEddyInlet — a divergence-free synthetic eddy method (DFSEM)
-velocity inlet boundary condition for OpenFOAM-12.
+turbulentSyntheticEddyInlet, a divergence-free synthetic eddy method
+velocity inlet boundary condition for OpenFOAM-12 or later.
 
 Copyright (C) 2025-2026 Hursanay Fyhn and Eirik Holm Fyhn
                         SINTEF Energy Research, Trondheim, Norway
