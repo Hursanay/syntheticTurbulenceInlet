@@ -44,17 +44,10 @@ Description
     under tutorials/.
 
     If you use this boundary condition in academic work, please cite:
-      1. H. Fyhn, A. Gruber, H. T. Nygard, J. Dawson, and K.-J.
-         Nogenmyr, "Numerical and Experimental Investigation of a
-         Non-Premixed Flame of Partially Decomposed Ammonia at
-         Atmospheric Pressure," Journal of Engineering for Gas Turbines
-         and Power (accepted, 2026).
-      2. H. Fyhn, O. H. H. Meyer, Q. Wang, N. Worth, J. Koomen, T.
-         Dammers, and A. Gruber, "Numerical and Experimental
-         Investigation of a Laboratory-Scale Hydrogen-Fired FlameSheet
-         Burner Operated at Atmospheric Pressure With Full Optical
-         Access," Journal of Engineering for Gas Turbines and Power
-         (accepted, 2026).
+      E. H. Fyhn and H. Fyhn, "turbulentSyntheticEddyInlet: A
+      self-correcting, divergence-free synthetic-eddy boundary condition
+      for OpenFOAM," SoftwareX 35 (2026) 102907.
+      doi:10.1016/j.softx.2026.102907
 
     Usage
     Load the library in system/controlDict:
@@ -279,6 +272,7 @@ class turbulentSyntheticEddyInletFvPatchVectorField
         scalar startTime = 0;       // gate before pass 1 (case develops)
         scalar maxAmp = 10;         // cap the global scale so no normal stress exceeds maxAmp*reference
         label  patience = 3;        // stop after this many non-improving passes
+        scalar tol = 0.05;          // converged when TKE error stays below this
     };
     downstreamSettings ds_;
 
@@ -310,11 +304,11 @@ class turbulentSyntheticEddyInletFvPatchVectorField
         Field<symmTensor> probeTarget; // per-probe applied inlet target (diag)
         symmTensor refMean = Zero;     // area-weighted mean reference R
         symmTensor appliedMean = Zero; // area-weighted mean of the applied target
-        FixedList<scalar, 6> refScale; // per-component normalisation (max|ref|)
 
-        symmTensorField bestTarget;    // faceRlocal_ at the lowest RMS seen
-        scalar bestRms = GREAT;
+        symmTensorField bestTarget;    // faceRlocal_ at the lowest TKE error seen
+        scalar bestTkeErr = GREAT;
         label noImprove = 0;           // consecutive non-improving passes
+        label belowTol = 0;            // consecutive passes with TKE error below tol
     };
     downstreamState dsState_;
 
@@ -329,12 +323,6 @@ class turbulentSyntheticEddyInletFvPatchVectorField
     void finalizeDownstreamWindow();
     // Rebuild templates and refresh the gathered arrays after faceRlocal_ changes.
     void applyDownstreamTarget();
-    // Debug dump of a pass: per wall-distance bin (wall present) or per probe.
-    void writeDownstreamCsv
-    (
-        const Field<symmTensor>& before,
-        const Field<symmTensor>& meas
-    ) const;
     // Write the converged inlet R to the startTime folder as "R_converged"
     // for restart via customRName.
     void writeConvergedR() const;

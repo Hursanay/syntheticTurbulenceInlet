@@ -54,11 +54,6 @@ libs
     "libturbulentSyntheticEddyInlet.so"
 );
 
-DebugSwitches
-{
-    turbulentSyntheticEddyInlet 1;
-}
-
 functions
 {
     // Wall shear stress must be computed BEFORE fieldAverage so its field
@@ -116,9 +111,5 @@ functions
     #includeFunc spanAv_x30
 }
 
-OptimisationSwitches
-{
-    fileHandler collated;
-}
 
 // ************************************************************************* //

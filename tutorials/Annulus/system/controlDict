@@ -63,15 +63,5 @@ functions
     #includeFunc patchFlowRate(name=inletFlowRate, patch=inlet)
 }
 
-OptimisationSwitches
-{
-    fileHandler collated;
-}
-
-DebugSwitches
-{
-    turbulentSyntheticEddyInlet 1;
-}
-
 
 // ************************************************************************* //

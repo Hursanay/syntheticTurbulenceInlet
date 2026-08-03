@@ -36,7 +36,6 @@ License
 #include "Switch.H"
 #include "Pstream.H"
 #include "scalarMatrices.H"
-#include "OFstream.H"
 #include "meshSearch.H"
 #include <chrono>
 #include <algorithm>
@@ -113,6 +112,7 @@ turbulentSyntheticEddyInletFvPatchVectorField
     ds_.startTime     = dict.lookupOrDefault<scalar>("downstreamStartTime", 0);
     ds_.maxAmp        = dict.lookupOrDefault<scalar>("downstreamMaxAmp", 10);
     ds_.patience      = dict.lookupOrDefault<label>("downstreamPatience", 3);
+    ds_.tol           = dict.lookupOrDefault<scalar>("downstreamTol", 0.05);
 
     vectorField::operator=(U_);
 }
@@ -532,7 +532,7 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::initializeGeometry()
     // sqrt(planarError) is the worst-case angular deviation (rad) of a face
     // normal from the patch-averaged normal.
     const scalar planarError =
-        returnReduce(max(magSqr(patchNormal_ + nf)), maxOp<scalar>());
+        returnReduce(max(magSqr(patchNormal_ + nf)), maxOp());
     if (planarError > SMALL)
     {
         const scalar angleDeg =
@@ -800,7 +800,7 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::computeWallDistance()
             if (dPerp > maxVw) maxVw = dPerp;
         }
     }
-    maxVertexWallDist_ = returnReduce(maxVw, maxOp<scalar>());
+    maxVertexWallDist_ = returnReduce(maxVw, maxOp());
 }
 
 
@@ -1123,7 +1123,6 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::initializeProfiles()
             }
         }
     }
-
 }
 
 
@@ -1651,7 +1650,7 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::applyInletRcorrectionM
         // Allreduce across ranks (sum N_local = N, so c2 normalises correctly).
         if (Pstream::parRun())
         {
-            forAll(Rsum, j) reduce(Rsum[j], sumOp<symmTensor>());
+            forAll(Rsum, j) reduce(Rsum[j], sumOp());
         }
 
         Field<symmTensor> Rrl_s(nS), diff_s(nS);
@@ -1730,7 +1729,7 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::applyInletRcorrectionM
         spawnEddyBatch(ss, cumA, rng, N_local, R_target_face_best, Rsum);
         if (Pstream::parRun())
         {
-            forAll(Rsum, j) reduce(Rsum[j], sumOp<symmTensor>());
+            forAll(Rsum, j) reduce(Rsum[j], sumOp());
         }
         Field<symmTensor> Rrl_s_scaled(nS), diff_scaled(nS);
         for (label j = 0; j < nS; ++j)
@@ -1836,7 +1835,7 @@ Foam::turbulentSyntheticEddyInletFvPatchVectorField::setupDownstreamProbes()
         }
     }
     if (Pstream::parRun())
-        forAll(dsState_.ownerProc, p) reduce(dsState_.ownerProc[p], minOp<label>());
+        forAll(dsState_.ownerProc, p) reduce(dsState_.ownerProc[p], minOp());
 
     DynamicList<label> mine;
     label nDead = 0;
@@ -1871,20 +1870,16 @@ Foam::turbulentSyntheticEddyInletFvPatchVectorField::setupDownstreamProbes()
     dsState_.probeTarget = Field<symmTensor>(RF);   // applied target (diagnostics)
     symmTensor refSum(symmTensor::zero), tgtSum(symmTensor::zero);
     scalar aSum = 0;
-    FixedList<scalar, 6> refScale(scalar(1));
     forAll(RrefF, p)
     {
         const scalar a = aF[p];
         refSum += a*RrefF[p];
         tgtSum += a*RF[p];
         aSum += a;
-        for (direction c = 0; c < 6; ++c)
-            refScale[c] = max(refScale[c], mag(RrefF[p][c]));
     }
     aSum = max(aSum, SMALL);
     dsState_.refMean = refSum/aSum;
     dsState_.appliedMean = tgtSum/aSum;
-    dsState_.refScale = refScale;
 
     // ----- 4. Accumulators + controller state -----
     dsState_.sumU = vectorField(nP, Zero);
@@ -1894,14 +1889,15 @@ Foam::turbulentSyntheticEddyInletFvPatchVectorField::setupDownstreamProbes()
     dsState_.pass = 0;
     dsState_.ph = downstreamState::phase::warmup;
     dsState_.phaseStartTime = db().time().value();
-    dsState_.bestRms = GREAT;
+    dsState_.bestTkeErr = GREAT;
     dsState_.noImprove = 0;
+    dsState_.belowTol = 0;
     dsState_.bestTarget = faceRlocal_;
 
     if (debug)
     {
         label nMine = dsState_.myProbes.size();
-        reduce(nMine, sumOp<label>());
+        reduce(nMine, sumOp());
         Info<< "downstream R-correction (uniform): patch '" << patch().name()
             << "' nP=" << nP << " owned=" << nMine << " dead=" << nDead
             << "  correctionDistance=" << ds_.distance << " (="
@@ -1961,14 +1957,11 @@ Foam::turbulentSyntheticEddyInletFvPatchVectorField::stepDownstreamController()
 void
 Foam::turbulentSyntheticEddyInletFvPatchVectorField::finalizeDownstreamWindow()
 {
-    const label nP = dsState_.probeRef.size();
     const scalar n = max(dsState_.sampleCount, scalar(1));
     const scalar Rscale = useUserR_ ? Rscale_ : sqr(Utau_)*Rscale_;
 
-    Field<symmTensor> measProbe(nP, symmTensor::zero);
     symmTensor measWsum(symmTensor::zero);
     scalar areaSum = 0;
-    FixedList<scalar, 6> acc(scalar(0));
     forAll(dsState_.myProbes, pp)
     {
         const label p = dsState_.myProbes[pp];
@@ -1977,32 +1970,25 @@ Foam::turbulentSyntheticEddyInletFvPatchVectorField::finalizeDownstreamWindow()
         const tensor T = localFrameT(patchNormal_, dsState_.probeWn[p]);
         const symmTensor Rloc = globalToLocal(Rp, T)/max(Rscale, SMALL);
         const scalar a = dsState_.probeArea[p];
-        measProbe[p] = Rloc;
         measWsum += a*Rloc;
         areaSum += a;
-        const symmTensor d = dsState_.probeRef[p] - Rloc;
-        for (direction c = 0; c < 6; ++c) acc[c] += a*sqr(d[c]);
     }
-    reduce(measWsum, sumOp<symmTensor>());
-    reduce(areaSum, sumOp<scalar>());
-    forAll(acc, c) reduce(acc[c], sumOp<scalar>());
+    reduce(measWsum, sumOp());
+    reduce(areaSum, sumOp());
     areaSum = max(areaSum, SMALL);
     const symmTensor measMean = measWsum/areaSum;
 
-    // Component-normalised RMS residual, sum_c sqrt(sum a*diff_c^2/sum a)/max(max|ref_c|, 1).
-    const direction ord[6] = {0, 3, 5, 1, 2, 4};
-    scalar resRms = 0;
-    for (label k = 0; k < 6; ++k)
-    {
-        const direction c = ord[k];
-        resRms += Foam::sqrt(acc[c]/areaSum)/max(dsState_.refScale[c], scalar(1));
-    }
+    // Error from area-averaged TKE
+    const symmTensor& rm = dsState_.refMean;
+    const scalar trRef  = rm.xx() + rm.yy() + rm.zz();
+    const scalar trMeas = measMean.xx() + measMean.yy() + measMean.zz();
+    const scalar tkeErr = mag(trMeas - trRef)/max(trRef, SMALL);
 
-    // resRms scores the current faceRlocal_. Track the best for the early stop.
+    // tkeErr scores the current faceRlocal_. Track the best for the early stop.
     // A stall grows the next window x1.5 (cap 4x) to lower the noise floor.
-    if (resRms < dsState_.bestRms)
+    if (tkeErr < dsState_.bestTkeErr)
     {
-        dsState_.bestRms = resRms;
+        dsState_.bestTkeErr = tkeErr;
         dsState_.bestTarget = faceRlocal_;
         dsState_.noImprove = 0;
     }
@@ -2021,11 +2007,6 @@ Foam::turbulentSyntheticEddyInletFvPatchVectorField::finalizeDownstreamWindow()
     // Scale the whole target by one isotropic factor, under-relaxed (0.8) and clamped to [0.1, 10],
     // capped so no normal stress exceeds maxAmp*reference.
     const scalar relax = 0.8;
-    const symmTensor& rm = dsState_.refMean;
-    const Field<symmTensor> targetBefore(dsState_.probeTarget);
-
-    const scalar trRef  = rm.xx() + rm.yy() + rm.zz();
-    const scalar trMeas = measMean.xx() + measMean.yy() + measMean.zz();
     scalar f = boundedScale(trRef, trMeas, relax, 0.1, 10.0);
 
     const direction nrm[3] = {0, 3, 5};   // xx, yy, zz
@@ -2046,36 +2027,32 @@ Foam::turbulentSyntheticEddyInletFvPatchVectorField::finalizeDownstreamWindow()
 
     ++dsState_.pass;
     const scalar t = db().time().value();
-    const bool converged = (resRms < 0.05);          // tol hardcoded
+    // Converged only once the TKE error stays below tol for 2 consecutive passes.
+    if (tkeErr < ds_.tol) ++dsState_.belowTol; else dsState_.belowTol = 0;
+    const bool converged = (dsState_.belowTol >= 2);
     const bool last = (dsState_.pass >= ds_.maxPasses);
     const bool stalled = (dsState_.noImprove >= ds_.patience);
 
+    // TKE = 0.5*trace(R), in the controller's normalised form.
     Info<< "downstream R-correction pass " << dsState_.pass << " @t=" << t
         << ": window=" << label(dsState_.sampleCount) << " steps (~"
-        << dsState_.windowEddies << " eddy-passages)  RMS=" << resRms
-        << "  (best=" << dsState_.bestRms << ")"
+        << dsState_.windowEddies << " eddy-passages)  k=" << 0.5*trMeas
+        << " (target " << 0.5*trRef << ")  TKE err=" << tkeErr
+        << "  (best=" << dsState_.bestTkeErr << ")"
         << (converged ? "  [converged]"
               : (stalled ? "  [stalled]" : (last ? "  [max passes]" : "")))
         << endl;
 
-    // Per-pass diagnostic dump. measProbe is owner-local, so reduce first.
-    if (debug)
-    {
-        if (Pstream::parRun())
-            forAll(measProbe, p) reduce(measProbe[p], sumOp<symmTensor>());
-        if (Pstream::master()) writeDownstreamCsv(targetBefore, measProbe);
-    }
-
     if (converged || last || stalled)
     {
         dsState_.ph = downstreamState::phase::done;
-        // End on the best-RMS target seen
+        // End on the best-TKE-error target seen
         if (dsState_.bestTarget.size() == faceRlocal_.size())
         {
             faceRlocal_ = dsState_.bestTarget;
             applyDownstreamTarget();
-            Info<< "  reverted to best target (RMS=" << dsState_.bestRms << ")"
-                << endl;
+            Info<< "  reverted to best target (TKE err=" << dsState_.bestTkeErr
+                << ")" << endl;
         }
         writeConvergedR();
     }
@@ -2130,110 +2107,6 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::writeConvergedR() cons
 }
 
 
-void Foam::turbulentSyntheticEddyInletFvPatchVectorField::writeDownstreamCsv
-(
-    const Field<symmTensor>& before,
-    const Field<symmTensor>& meas
-) const
-{
-    const fileName fn
-    (
-        this->internalField().mesh().time().globalPath()
-      / ("dsRcorr_" + patch().name() + "_pass"
-         + Foam::name(dsState_.pass) + ".csv")
-    );
-    OFstream os(fn);
-    const scalarField& wd = dsState_.probeWd;
-
-    Field<symmTensor> refLoc(dsState_.probeRef);
-    Field<symmTensor> beforeLoc(before);
-    Field<symmTensor> afterLoc(dsState_.probeTarget);
-    if (useUserR_)
-    {
-        forAll(refLoc, p)
-        {
-            const tensor T = localFrameT(patchNormal_, dsState_.probeWn[p]);
-            refLoc[p] = globalToLocal(refLoc[p], T);
-            beforeLoc[p] = globalToLocal(beforeLoc[p], T);
-            afterLoc[p] = globalToLocal(afterLoc[p], T);
-        }
-    }
-    const Field<symmTensor>& ref = refLoc;
-    const Field<symmTensor>& after = afterLoc;
-
-    os << "# wallDist,nFaces,"
-       << "ref_xx,ref_yy,ref_zz,ref_xy,ref_xz,ref_yz,"
-       << "inBefore_xx,inBefore_yy,inBefore_zz,inBefore_xy,inBefore_xz,inBefore_yz,"
-       << "meas_xx,meas_yy,meas_zz,meas_xy,meas_xz,meas_yz,"
-       << "inAfter_xx,inAfter_yy,inAfter_zz,inAfter_xy,inAfter_xz,inAfter_yz" << nl;
-
-    labelList order;
-    Foam::sortedOrder(wd, order);
-
-    // With a wall, cluster into wallDist bins (levels split by tolerance,
-    // clusters under 16 faces merged) and area-average. Without a wall, each
-    // probe is its own bin. wallDist = GREAT everywhere flags the wall-free case.
-    const label nP = order.size();
-    scalar wdMin = GREAT;
-    forAll(wd, p) wdMin = min(wdMin, wd[p]);
-    const bool haveWall = (wdMin < 0.5*GREAT);
-    DynamicList<label> binStart;
-    binStart.append(0);
-    if (haveWall)
-    {
-        const scalar tol = 1e-6*max(delta_, SMALL);
-        DynamicList<label> clStart;
-        clStart.append(0);
-        for (label k = 1; k < nP; ++k)
-            if (wd[order[k]] - wd[order[clStart.last()]] > tol) clStart.append(k);
-        clStart.append(nP);
-        binStart.clear();
-        binStart.append(0);
-        label cnt = 0;
-        for (label c = 0; c + 1 < clStart.size(); ++c)
-        {
-            cnt += clStart[c + 1] - clStart[c];
-            const bool lastCluster = (c + 2 == clStart.size());
-            if (cnt >= 16 && !lastCluster) { binStart.append(clStart[c+1]); cnt = 0; }
-        }
-        if (binStart.size() > 1 && nP - binStart.last() < 16) binStart.remove();
-    }
-    else
-    {
-        for (label k = 1; k < nP; ++k) binStart.append(k);
-    }
-    const label nB = binStart.size();
-
-    for (label b = 0; b < nB; ++b)
-    {
-        const label k0 = binStart[b];
-        const label k1 = (b + 1 < nB) ? binStart[b + 1] : nP;
-        scalar wdSum = 0, aSum = 0;
-        symmTensor Rs(Zero), Bs(Zero), Ms(Zero), As(Zero);
-        for (label k = k0; k < k1; ++k)
-        {
-            const label p = order[k];
-            const scalar a = dsState_.probeArea[p];
-            wdSum += a*wd[p];
-            Rs += a*ref[p]; Bs += a*beforeLoc[p]; Ms += a*meas[p]; As += a*after[p];
-            aSum += a;
-        }
-        aSum = max(aSum, SMALL);
-        const symmTensor R = Rs/aSum, B = Bs/aSum, M = Ms/aSum, A = As/aSum;
-        os << wdSum/aSum << ',' << (k1 - k0)
-           << ',' << R.xx() << ',' << R.yy() << ',' << R.zz() << ',' << R.xy()
-                                   << ',' << R.xz() << ',' << R.yz()
-           << ',' << B.xx() << ',' << B.yy() << ',' << B.zz() << ',' << B.xy()
-                                   << ',' << B.xz() << ',' << B.yz()
-           << ',' << M.xx() << ',' << M.yy() << ',' << M.zz() << ',' << M.xy()
-                                   << ',' << M.xz() << ',' << M.yz()
-           << ',' << A.xx() << ',' << A.yy() << ',' << A.zz() << ',' << A.xy()
-                                   << ',' << A.xz() << ',' << A.yz()
-           << nl;
-    }
-}
-
-
 // * * * * * * * * * Ghost-transform construction * * * * * * * * * * * * * //
 
 void Foam::turbulentSyntheticEddyInletFvPatchVectorField::buildGhostTransforms()
@@ -2278,7 +2151,7 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::buildGhostTransforms()
             const vectorField cppCf(cpp.faceCentres());
             const vectorField nbrCf(nbr.faceCentres());
             const label nGlobal =
-                returnReduce(cppCf.size(), sumOp<label>());
+                returnReduce(cppCf.size(), sumOp());
             if (nGlobal == 0)
             {
                 continue;
@@ -2582,6 +2455,8 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::write(Ostream& os) con
             (os, "downstreamMaxAmp", 10, ds_.maxAmp);
         writeEntryIfDifferent<label>
             (os, "downstreamPatience", 3, ds_.patience);
+        writeEntryIfDifferent<scalar>
+            (os, "downstreamTol", 0.05, ds_.tol);
     }
 }
 
