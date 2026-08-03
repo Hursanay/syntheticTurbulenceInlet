@@ -222,8 +222,28 @@ Hursanay Fyhn and Eirik Holm Fyhn, SINTEF Energy Research
 
 ## Citation
 
-If you use `turbulentSyntheticEddyInlet` in academic work, please cite one or
-more of the following.
+If you use `turbulentSyntheticEddyInlet` in academic work, please cite the
+software paper:
+
+E. H. Fyhn and H. Fyhn, "turbulentSyntheticEddyInlet: A self-correcting,
+divergence-free synthetic-eddy boundary condition for OpenFOAM," *SoftwareX*
+**35** (2026) 102907,
+[doi:10.1016/j.softx.2026.102907](https://doi.org/10.1016/j.softx.2026.102907).
+
+```bibtex
+@article{Fyhn2026SoftwareX,
+  author  = {Fyhn, Eirik Holm and Fyhn, Hursanay},
+  title   = {{turbulentSyntheticEddyInlet}: A self-correcting, divergence-free
+             synthetic-eddy boundary condition for {OpenFOAM}},
+  journal = {SoftwareX},
+  volume  = {35},
+  pages   = {102907},
+  year    = {2026},
+  doi     = {10.1016/j.softx.2026.102907},
+}
+```
+
+Applications of the boundary condition are described in:
 
 1. H. Fyhn, A. Gruber, H. T. Nygård, J. Dawson, and K.-J. Nogenmyr,
    "Numerical and Experimental Investigation of a Non-Premixed Flame of
