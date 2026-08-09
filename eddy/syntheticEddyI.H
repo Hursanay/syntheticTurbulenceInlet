@@ -1,8 +1,8 @@
 /*---------------------------------------------------------------------------*\
   =========                 |
   \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
-   \\    /   O peration     | www.openfoam.com
-    \\  /    A nd           |
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Copyright (C) 2026 OpenFOAM Foundation
      \\/     M anipulation  |
 -------------------------------------------------------------------------------
 License
@@ -25,38 +25,39 @@ License
 
 #include "mathematicalConstants.H"
 
+// * * * * * * * * * * * * * * * Member Functions  * * * * * * * * * * * * * //
 
-inline const Foam::point& Foam::eddy::position0() const noexcept
+inline const Foam::point& Foam::syntheticEddy::position0() const noexcept
 {
     return position0_;
 }
 
 
-inline Foam::scalar Foam::eddy::x() const noexcept
+inline Foam::scalar Foam::syntheticEddy::x() const noexcept
 {
     return x_;
 }
 
 
-inline Foam::scalar Foam::eddy::Uconv() const noexcept
+inline Foam::scalar Foam::syntheticEddy::Uconv() const noexcept
 {
     return Uconv_;
 }
 
 
-inline Foam::point Foam::eddy::position(const vector& n) const
+inline Foam::point Foam::syntheticEddy::position(const vector& n) const
 {
     return position0_ + n*x_;
 }
 
 
-inline Foam::scalar Foam::eddy::volume() const
+inline Foam::scalar Foam::syntheticEddy::volume() const
 {
     return Foam::constant::mathematical::pi*4.0/3.0*cmptProduct(sigma_);
 }
 
 
-inline void Foam::eddy::move(Foam::scalar dx)
+inline void Foam::syntheticEddy::move(Foam::scalar dx)
 {
     x_ += dx;
 }
