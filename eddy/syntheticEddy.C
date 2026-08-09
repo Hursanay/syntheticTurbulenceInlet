@@ -1,11 +1,9 @@
 /*---------------------------------------------------------------------------*\
   =========                 |
   \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
-   \\    /   O peration     | www.openfoam.com
-    \\  /    A nd           |
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Copyright (C) 2026 OpenFOAM Foundation
      \\/     M anipulation  |
--------------------------------------------------------------------------------
-Authors: Eirik Fyhn and Hursanay Fyhn
 -------------------------------------------------------------------------------
 License
     This file is part of OpenFOAM.
@@ -25,10 +23,11 @@ License
 
 \*---------------------------------------------------------------------------*/
 
-#include "eddy.H"
+#include "syntheticEddy.H"
 
+// * * * * * * * * * * * * * * * * Constructors  * * * * * * * * * * * * * * //
 
-Foam::eddy::eddy()
+Foam::syntheticEddy::syntheticEddy()
 :
     position0_(Zero),
     x_(0),
@@ -40,7 +39,7 @@ Foam::eddy::eddy()
 {}
 
 
-Foam::eddy::eddy
+Foam::syntheticEddy::syntheticEddy
 (
     const point& position0,
     scalar x,
@@ -61,7 +60,9 @@ Foam::eddy::eddy
 {}
 
 
-Foam::vector Foam::eddy::uPrime(const point& xp, const vector& n) const
+// * * * * * * * * * * * * * * * Member Functions  * * * * * * * * * * * * * //
+
+Foam::vector Foam::syntheticEddy::uPrime(const point& xp, const vector& n) const
 {
     if (sigma_[2] <= 0)
     {

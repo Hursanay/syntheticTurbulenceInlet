@@ -2,10 +2,8 @@
   =========                 |
   \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
    \\    /   O peration     | Website:  https://openfoam.org
-    \\  /    A nd           | Copyright (C) 2011-2023 OpenFOAM Foundation
+    \\  /    A nd           | Copyright (C) 2026 OpenFOAM Foundation
      \\/     M anipulation  |
--------------------------------------------------------------------------------
-Authors: Eirik Fyhn and Hursanay Fyhn
 -------------------------------------------------------------------------------
 License
     This file is part of OpenFOAM.
@@ -37,9 +35,9 @@ License
 #include "Pstream.H"
 #include "scalarMatrices.H"
 #include "meshSearch.H"
-#include <chrono>
-#include <algorithm>
-#include <cmath>
+#include "clock.H"
+#include "clockTime.H"
+#include "ListOps.H"
 
 // * * * * * * * * * * * * * * * * Constructors  * * * * * * * * * * * * * * //
 
@@ -341,7 +339,7 @@ namespace
         for (int i = 0; i < 3; ++i)
             for (int j = i + 1; j < 3; ++j)
                 if (lam[idx[i]] > lam[idx[j]])
-                    std::swap(idx[i], idx[j]);
+                    Swap(idx[i], idx[j]);
         lambda = vector(lam[idx[0]], lam[idx[1]], lam[idx[2]]);
         V = tensor
         (
@@ -357,7 +355,7 @@ namespace
     {
         for (direction d = 0; d < 6; ++d)
         {
-            if (!std::isfinite(R[d])) return symmTensor::zero;
+            if (!(mag(R[d]) < GREAT)) return symmTensor::zero;
         }
         vector lambda(Zero);
         tensor V(tensor::I);
@@ -440,6 +438,18 @@ namespace
             total += Foam::sqrt(acc[d]/A)/scl[d];
         }
         return total;
+    }
+
+    // Index of the first element greater than u in a sorted array.
+    inline label upperBound(const scalar* l, const label n, const scalar u)
+    {
+        label lo = 0, hi = n;
+        while (hi > lo)
+        {
+            const label m = (lo + hi)/2;
+            if (l[m] <= u) lo = m + 1; else hi = m;
+        }
+        return lo;
     }
 
     // Binary search of a cumulative-area array for area-weighted face picking.
@@ -598,7 +608,7 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::initializeGeometry()
             patch().lookupPatchField<volScalarField, scalar>("mu");
         const fvPatchField<scalar>& rho =
             patch().lookupPatchField<volScalarField, scalar>("rho");
-        avNu_ = gAverage(mu/rho);
+        avNu_ = gAverage(scalarField(mu/rho));
     }
     else
     {
@@ -817,8 +827,7 @@ Foam::turbulentSyntheticEddyInletFvPatchVectorField::resolveSeed
     label rnd = 0;
     if (Pstream::master())
     {
-        std::random_device rd;
-        rnd = label(rd() & 0x7fffffff);
+        rnd = label(clock::getTime() & 0x7fffffff);
     }
     Pstream::scatter(rnd);   // broadcast master's value to all ranks
     Info<< "Detected seed = -1. Drawing a random seed: " << rnd << endl;
@@ -1010,7 +1019,7 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::initializeProfiles()
         scalar Llocal = 0;
         symmTensor Rlocal(Zero);
 
-        const int j = std::upper_bound(dset.yplus, dset.yplus + dset.N, r) - dset.yplus;
+        const label j = upperBound(dset.yplus, dset.N, r);
 
         if (j == 0)
         {
@@ -1271,11 +1280,10 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::buildSampleSet
     {
         labelList shuffled(nF);
         forAll(shuffled, i) shuffled[i] = i;
-        std::mt19937 rngPick(seed_ + 7919);
+        randomGenerator rngPick(randomGenerator::seed(seed_ + 7919));
         for (label i = nF - 1; i > 0; --i)
         {
-            std::uniform_int_distribution<label> di(0, i);
-            std::swap(shuffled[i], shuffled[di(rngPick)]);
+            Swap(shuffled[i], shuffled[rngPick.sampleAB<label>(0, i + 1)]);
         }
         DynamicList<label> picks;
         forAll(shuffled, oi)
@@ -1424,7 +1432,7 @@ Foam::scalar Foam::turbulentSyntheticEddyInletFvPatchVectorField::rmsResidual
 Foam::vector
 Foam::turbulentSyntheticEddyInletFvPatchVectorField::eddyImageContribution
 (
-    const eddy& ed, const point& pos, scalar reach, const point& xp
+    const syntheticEddy& ed, const point& pos, scalar reach, const point& xp
 ) const
 {
     vector up(Zero);
@@ -1446,19 +1454,15 @@ Foam::turbulentSyntheticEddyInletFvPatchVectorField::spawnEddyBatch
 (
     const RcSampleSet& ss,
     const scalarList& cumA,
-    std::mt19937& rng,
+    randomGenerator& rng,
     label nEddies,
     const Field<symmTensor>& R_target_face,
     symmTensorField& Rsum
 ) const
 {
-    std::uniform_real_distribution<> ddx(-ss.maxSigma, ss.maxSigma);
-    std::uniform_real_distribution<> dArea(0.0, cumA.last());
-    std::bernoulli_distribution dsign(0.5);
-
     for (label n = 0; n < nEddies; ++n)
     {
-        const label fi = sampleCDF(cumA, dArea(rng));
+        const label fi = sampleCDF(cumA, rng.scalarAB(0, cumA.last()));
         const symmTensor RlocalAtEddy = R_target_face[fi];
         const EddyTemplate et = buildEddyTemplate
         (
@@ -1474,12 +1478,17 @@ Foam::turbulentSyntheticEddyInletFvPatchVectorField::spawnEddyBatch
         );
         const vector alpha
         (
-            (dsign(rng) ? 1.0 : -1.0)*et.alphaCoeff[0]/et.sigmaX,
-            (dsign(rng) ? 1.0 : -1.0)*et.alphaCoeff[1]/et.sigmaX,
-            (dsign(rng) ? 1.0 : -1.0)*et.alphaCoeff[2]/et.sigmaX
+            (rng.scalar01() < 0.5 ? 1.0 : -1.0)*et.alphaCoeff[0]/et.sigmaX,
+            (rng.scalar01() < 0.5 ? 1.0 : -1.0)*et.alphaCoeff[1]/et.sigmaX,
+            (rng.scalar01() < 0.5 ? 1.0 : -1.0)*et.alphaCoeff[2]/et.sigmaX
         );
-        const point pos(ddx(rng), ss.CfF[fi].y(), ss.CfF[fi].z());
-        eddy ed(pos, 0, sigmaE, alpha, et.Rpg, et.c1, scalar(0));
+        const point pos
+        (
+            rng.scalarAB(-ss.maxSigma, ss.maxSigma),
+            ss.CfF[fi].y(),
+            ss.CfF[fi].z()
+        );
+        syntheticEddy ed(pos, 0, sigmaE, alpha, et.Rpg, et.c1, scalar(0));
         const scalar reach = et.sigmaX;
 
         // Remove each eddy's area-weighted patch mean before accumulating
@@ -1540,8 +1549,7 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::applyInletRcorrectionM
 {
     if (!inletRcorrection_) return;
 
-    const std::chrono::steady_clock::time_point t_begin =
-        std::chrono::steady_clock::now();
+    const clockTime timer;
 
     // Internal tunables
     const scalar kAdd        = 0.3;   // Landweber step size
@@ -1603,9 +1611,10 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::applyInletRcorrectionM
     { scalar c = 0; forAll(cumA, k) { c += aF[k]; cumA[k] = c; } }
 
     // Rank-specific seed: independent eddy streams, reduced each iter.
-    const std::mt19937::result_type rankShift =
-        std::mt19937::result_type(Pstream::myProcNo())*0x9e3779b9u;
-    std::mt19937 rng(seed_ + rankShift);
+    randomGenerator rng
+    (
+        randomGenerator::seed(seed_ + Pstream::myProcNo()*7919)
+    );
     // Per-rank eddy count: rank 0 takes the remainder so sum N_local = N.
     const label nProcs_ = Pstream::nProcs();
     const label N_local =
@@ -1751,11 +1760,9 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::applyInletRcorrectionM
     }
 
     rebuildTemplates();
-    const std::chrono::steady_clock::time_point t_end =
-        std::chrono::steady_clock::now();
     if (debug)
         Info<< "inletRcorrection (MC) done.  Wall time: "
-            << std::chrono::duration<scalar>(t_end - t_begin).count()
+            << timer.elapsedTime()
             << " s  (N=" << N << " nS=" << nS << " bestIter=" << bestIter
             << " bestRms=" << bestRms << ")" << endl;
 }
@@ -2203,7 +2210,7 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::gatherFaceData()
 
 // * * * * * * * * * * * * * * * Eddy spawning * * * * * * * * * * * * * * * //
 
-Foam::eddy
+Foam::syntheticEddy
 Foam::turbulentSyntheticEddyInletFvPatchVectorField::oneEddy(scalar depth)
 {
     if (gCDF_.empty() || gCDF_.last() <= SMALL)
@@ -2217,32 +2224,29 @@ Foam::turbulentSyntheticEddyInletFvPatchVectorField::oneEddy(scalar depth)
             << exit(FatalError);
     }
 
-    std::uniform_real_distribution<> dist01(0.0, 1.0);
-    std::bernoulli_distribution distSign(0.5);
-
-    const scalar u = dist01(randGen_)*gCDF_.last();
-    label j = std::upper_bound(gCDF_.begin(), gCDF_.end(), u) - gCDF_.begin();
+    const scalar u = randGen_.scalar01()*gCDF_.last();
+    label j = upperBound(gCDF_.begin(), gCDF_.size(), u);
     if (j >= gCDF_.size())
     {
         j = gCDF_.size() - 1;
     }
 
-    const scalar e0 = distSign(randGen_) ? 1.0 : -1.0;
-    const scalar e1 = distSign(randGen_) ? 1.0 : -1.0;
-    const scalar e2 = distSign(randGen_) ? 1.0 : -1.0;
+    const scalar e0 = randGen_.scalar01() < 0.5 ? 1.0 : -1.0;
+    const scalar e1 = randGen_.scalar01() < 0.5 ? 1.0 : -1.0;
+    const scalar e2 = randGen_.scalar01() < 0.5 ? 1.0 : -1.0;
 
     // Per-eddy convection velocity.
     const scalar Uconv = Umean_;
 
     if (!gActive_[j])
     {
-        return eddy(gCf_[j], depth, vector::zero, vector::zero, tensor::I, -1, Uconv);
+        return syntheticEddy(gCf_[j], depth, vector::zero, vector::zero, tensor::I, -1, Uconv);
     }
 
     const scalar sigmaX = gSigmaX_[j];
     if (sigmaX <= 0)
     {
-        return eddy(gCf_[j], depth, vector::zero, vector::zero, tensor::I, -1, Uconv);
+        return syntheticEddy(gCf_[j], depth, vector::zero, vector::zero, tensor::I, -1, Uconv);
     }
 
     const scalar g = gGamma_[j];
@@ -2260,20 +2264,18 @@ Foam::turbulentSyntheticEddyInletFvPatchVectorField::oneEddy(scalar depth)
     const scalar c1 =
         g/sqrt(Foam::constant::mathematical::pi*4.0/3.0*pow3(sigmaX));
 
-    return eddy(gCf_[j], depth, sigma, alpha, gRpg_[j], c1, Uconv);
+    return syntheticEddy(gCf_[j], depth, sigma, alpha, gRpg_[j], c1, Uconv);
 }
 
 
 void Foam::turbulentSyntheticEddyInletFvPatchVectorField::initializeEddies()
 {
-    std::uniform_real_distribution<> distDepth(-maxSigmaX_, maxSigmaX_);
-
-    DynamicList<eddy> local(size());
+    DynamicList<syntheticEddy> local(size());
     scalar sumVol = 0;
     while (sumVol/v0_ < eddyDensity_)
     {
-        const scalar depth = distDepth(randGen_);
-        eddy e = oneEddy(depth);
+        const scalar depth = randGen_.scalarAB(-maxSigmaX_, maxSigmaX_);
+        syntheticEddy e = oneEddy(depth);
         local.append(e);
         sumVol += e.volume();
     }
@@ -2294,7 +2296,7 @@ void Foam::turbulentSyntheticEddyInletFvPatchVectorField::convectEddies()
     updateUmean();
     forAll(eddies_, eI)
     {
-        eddy& e = eddies_[eI];
+        syntheticEddy& e = eddies_[eI];
         e.move(deltaT*e.Uconv()*eddyConvectionFactor_);
         const scalar x = e.x();
         if (x > maxSigmaX_)
@@ -2314,7 +2316,7 @@ Foam::turbulentSyntheticEddyInletFvPatchVectorField::uPrimeEddy(const vector& po
 
     forAll(eddies_, k)
     {
-        const eddy& e = eddies_[k];
+        const syntheticEddy& e = eddies_[k];
 
         uPrime += e.uPrime(pos, patchNormal_);
 

@@ -2,10 +2,8 @@
   =========                 |
   \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
    \\    /   O peration     | Website:  https://openfoam.org
-    \\  /    A nd           | Copyright (C) 2011-2023 OpenFOAM Foundation
+    \\  /    A nd           | Copyright (C) 2026 OpenFOAM Foundation
      \\/     M anipulation  |
--------------------------------------------------------------------------------
-Authors: Eirik Fyhn and Hursanay Fyhn
 -------------------------------------------------------------------------------
 License
     This file is part of OpenFOAM.
@@ -73,8 +71,8 @@ SourceFiles
 #define turbulentSyntheticEddyInletFvPatchVectorField_H
 
 #include "fixedValueFvPatchFields.H"
-#include "eddy.H"
-#include <random>
+#include "syntheticEddy.H"
+#include "randomGenerator.H"
 #include "Function1.H"
 #include "dns/dnsCatalog.H"
 
@@ -163,7 +161,7 @@ class turbulentSyntheticEddyInletFvPatchVectorField
     List<vector> cyclicTranslations_;
 
     // Eddy state
-    List<eddy> eddies_;
+    List<syntheticEddy> eddies_;
     label nEddy_;
     const scalar eddyDensity_;
     const scalar Lscale_;
@@ -179,7 +177,7 @@ class turbulentSyntheticEddyInletFvPatchVectorField
     // seedInput_ is the raw dict value (seed = -1 -> re-randomised on every init)
     const label seedInput_;
     const label seed_;
-    std::mt19937 randGen_;
+    randomGenerator randGen_;
 
     // First-call deferred init
     bool initialized_;
@@ -245,13 +243,13 @@ class turbulentSyntheticEddyInletFvPatchVectorField
     //- Eddy u' at xp including all cyclic ghost images
     vector eddyImageContribution
     (
-        const eddy& ed, const point& pos, scalar reach, const point& xp
+        const syntheticEddy& ed, const point& pos, scalar reach, const point& xp
     ) const;
 
     //- Spawn nEddies and accumulate their mean-removed R into Rsum (sample space).
     void spawnEddyBatch
     (
-        const RcSampleSet& ss, const scalarList& cumA, std::mt19937& rng,
+        const RcSampleSet& ss, const scalarList& cumA, randomGenerator& rng,
         label nEddies, const Field<symmTensor>& R_target_face,
         symmTensorField& Rsum
     ) const;
@@ -327,20 +325,20 @@ class turbulentSyntheticEddyInletFvPatchVectorField
     // for restart via customRName.
     void writeConvergedR() const;
 
-    eddy oneEddy(scalar depth);
+    syntheticEddy oneEddy(scalar depth);
 
 
 public:
 
-    // Per-face DFSEM eddy template: time-constant shape and amplitude
+    // Per-face synthetic-eddy template: time-constant shape and amplitude
     struct EddyTemplate
     {
-        bool active = false;      // false if R violates DFSEM admissibility
+        bool active = false;      // false if R violates admissibility
         tensor Rpg = tensor::I;   // principal-to-global rotation
         vector alphaCoeff = Zero; // unsigned alpha magnitudes
         scalar gamma = 1;         // aspect ratio sigma_x / sigma_y
         scalar sigmaX = 0;        // major (streamwise) length scale
-        scalar c1 = -1;           // DFSEM normalisation factor
+        scalar c1 = -1;           // normalisation factor
     };
 
     // Build an eddy template from a local-frame R and L_h. 
